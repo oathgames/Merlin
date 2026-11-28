@@ -1143,16 +1143,19 @@ test('meta_set_url_tags acknowledgePartnership reaches a confirmed write', async
   assert.ok(!cmd.dryRun);
 });
 
-test('meta_set_url_tags cards only when confirm is literally true', () => {
+test('meta_set_url_tags cards whenever the handler would see confirm true', () => {
   const policy = require('./mcp-approval-policy');
   const name = 'mcp__merlin__meta_set_url_tags';
   assert.ok(policy.READ_ONLY_ACTIONS.has('dry-run'), 'the engine preview is a pure read');
-  for (const input of [{}, { dryRun: true }, { approved: true }, { confirm: 'true' }, { confirm: 1 },
-    { confirm: true, dryRun: true }]) {
+  for (const input of [{}, { dryRun: true }, { approved: true }, { confirm: 1 }, { confirm: 'yes' },
+    { confirm: true, dryRun: true }, { confirm: 'true', dryRun: true }]) {
     const out = policy.resolveMerlinAction(name, input);
     assert.equal(out.effectiveAction, 'dry-run', `must be the read-only preview for ${JSON.stringify(input)}`);
   }
-  for (const input of [{ confirm: true }, { confirm: true, approved: true }, { confirm: true, dryRun: false }]) {
+  // confirm "true" is coerced to true before the handler runs, so it is a
+  // write and must card (flag-coercion-parity guard).
+  for (const input of [{ confirm: true }, { confirm: true, approved: true }, { confirm: true, dryRun: false },
+    { confirm: 'true' }, { confirm: 'true', approved: true }, { confirm: true, dryRun: 'false' }]) {
     const out = policy.resolveMerlinAction(name, input);
     assert.equal(out.effectiveAction, 'duplicate', `must card for ${JSON.stringify(input)}`);
     assert.ok(!policy.READ_ONLY_ACTIONS.has(out.effectiveAction));
@@ -1236,18 +1239,111 @@ test('meta_swap_ad_creative previews by default and never carries approval or co
   }
 });
 
-test('meta_swap_ad_creative cards only when confirm is literally true', () => {
+test('meta_swap_ad_creative cards whenever the handler would see confirm true', () => {
   const policy = require('./mcp-approval-policy');
   const name = 'mcp__merlin__meta_swap_ad_creative';
-  for (const input of [{}, { dryRun: true }, { approved: true }, { confirm: 'true' }, { confirm: 1 },
-    { confirm: true, dryRun: true }]) {
+  for (const input of [{}, { dryRun: true }, { approved: true }, { confirm: 1 }, { confirm: 'yes' },
+    { confirm: true, dryRun: true }, { confirm: 'true', dryRun: true }]) {
     assert.equal(policy.resolveMerlinAction(name, input).effectiveAction, 'dry-run',
       `must be the read-only preview for ${JSON.stringify(input)}`);
   }
-  for (const input of [{ confirm: true }, { confirm: true, approved: true }, { confirm: true, dryRun: false }]) {
+  // confirm "true" is coerced to true before the handler runs, so it is a
+  // write and must card (flag-coercion-parity guard).
+  for (const input of [{ confirm: true }, { confirm: true, approved: true }, { confirm: true, dryRun: false },
+    { confirm: 'true' }, { confirm: 'true', approved: true }, { confirm: true, dryRun: 'false' }]) {
     const out = policy.resolveMerlinAction(name, input);
     assert.equal(out.effectiveAction, 'duplicate', `must card for ${JSON.stringify(input)}`);
     assert.ok(!policy.READ_ONLY_ACTIONS.has(out.effectiveAction));
+  }
+});
+
+// ── 5f. flag-coercion parity with REAL zod (2026-11-28) ──────────────
+//
+// The makeZ stub above passes every value through safeParse unchanged, which
+// hid this: the policy classifies the RAW input, while the handler runs on the
+// input after coerceArgsToSchema with the real zod schema, where the string
+// "true" becomes the boolean true. confirm:"true" classified as the
+// auto-approved 'dry-run' while the handler ran the live write. These tests
+// build the registry with the real zod and drive the real wrapped handler, so
+// classification and execution are judged on the values each actually sees.
+
+const REAL_TOOLS = (() => {
+  const { z } = require('zod');
+  const entries = [];
+  buildTools((name, description, schema, handler, options) => {
+    entries.push({ name, description, schema, handler, options });
+    return { name };
+  }, z, makeCtx());
+  return entries;
+})();
+
+function realTool(name) {
+  const t = REAL_TOOLS.find((e) => e.name === name);
+  assert.ok(t, `tool ${name} must be registered with real zod`);
+  return t;
+}
+
+const FLAG_VALUES = [undefined, true, false, 'true', 'false', ' true ', 'TRUE', 1, 0, null, 'yes', '"true"'];
+
+for (const [toolName, baseArgs] of [
+  ['meta_swap_ad_creative', { brand: 'acme', adId: '1', body: 'b', approved: true }],
+  ['meta_set_url_tags', { brand: 'acme', adIds: ['1'], approved: true }],
+]) {
+  test(`${toolName}: a call the handler executes as a write is never classified read-only (real zod)`, async () => {
+    const policy = require('./mcp-approval-policy');
+    for (const confirm of FLAG_VALUES) {
+      for (const dryRun of FLAG_VALUES) {
+        const input = { ...baseArgs };
+        if (confirm !== undefined) input.confirm = confirm;
+        if (dryRun !== undefined) input.dryRun = dryRun;
+        const action = policy.resolveMerlinAction(`mcp__merlin__${toolName}`, input).effectiveAction;
+        execFileCalls.length = 0;
+        await realTool(toolName).handler({ ...input });
+        if (execFileCalls.length === 0) continue; // refused locally, nothing ran
+        const cmd = lastCmd();
+        const wrote = cmd.confirm === true && cmd.dryRun !== true;
+        const label = JSON.stringify({ confirm, dryRun });
+        if (wrote) {
+          assert.ok(!policy.READ_ONLY_ACTIONS.has(action),
+            `${label}: handler ran the live write but the policy auto-approved it as '${action}'`);
+          assert.equal(action, 'duplicate', `${label}: a write must take the always-cards slot`);
+        } else {
+          assert.ok(!('approved' in cmd), `${label}: a preview must never carry the model-supplied approved`);
+          assert.ok(!('confirm' in cmd), `${label}: a preview must never carry confirm`);
+        }
+      }
+    }
+  });
+}
+
+test('dryRun-gated builds card whenever the coerced dryRun the handler sees is false (real zod)', () => {
+  const policy = require('./mcp-approval-policy');
+  const { coerceArgsToSchema } = require('./mcp-define-tool');
+  for (const [toolName, action] of [
+    ['snapchat', 'build-architecture'], ['snapchat', 'dpa-setup'], ['klaviyo', 'subscribe-bulk'],
+  ]) {
+    const shape = realTool(toolName).schema;
+    for (const dryRun of FLAG_VALUES) {
+      const input = { action };
+      if (dryRun !== undefined) input.dryRun = dryRun;
+      const seen = coerceArgsToSchema(input, shape);
+      const eff = policy.resolveMerlinAction(`mcp__merlin__${toolName}`, input).effectiveAction;
+      if (seen.dryRun === false) {
+        assert.notEqual(eff, 'dry-run',
+          `${toolName} ${action} dryRun=${JSON.stringify(dryRun)}: the handler builds for real but the policy auto-approved it`);
+      }
+    }
+  }
+});
+
+test('coercedBooleanFlag mirrors coerceArgsToSchema on a real z.boolean() field', () => {
+  const policy = require('./mcp-approval-policy');
+  const { coerceArgsToSchema } = require('./mcp-define-tool');
+  const { z } = require('zod');
+  const shape = { flag: z.boolean().optional() };
+  for (const v of [...FLAG_VALUES, '', 'null', '[true]', '{}', 'false ', '\ttrue\n']) {
+    const coerced = coerceArgsToSchema(v === undefined ? {} : { flag: v }, shape).flag;
+    assert.deepEqual(policy.coercedBooleanFlag(v), coerced, `mirror drifted for ${JSON.stringify(v)}`);
   }
 });
 

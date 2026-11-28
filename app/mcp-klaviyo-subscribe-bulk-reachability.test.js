@@ -142,12 +142,12 @@ test('subscribe-bulk fields are declared with the engine json spelling', () => {
     'optInProcess must be exactly the set klaviyoNormalizeOptIn maps to.');
 });
 
-test('subscribe-bulk is a read-only dry run unless dryRun is literally false', () => {
+test('subscribe-bulk is a read-only dry run unless the handler would see dryRun false', () => {
   assert.ok(isReadOnly('dry-run'), "'dry-run' must stay READ_ONLY");
   for (const input of [
     { action: 'subscribe-bulk' },
     { action: 'subscribe-bulk', dryRun: true },
-    { action: 'subscribe-bulk', dryRun: 'false' },
+    { action: 'subscribe-bulk', dryRun: 'true' },
     { action: 'subscribe-bulk', dryRun: 0 },
     { action: 'subscribe-bulk', dryRun: null },
   ]) {
@@ -158,6 +158,9 @@ test('subscribe-bulk is a read-only dry run unless dryRun is literally false', (
 test('subscribe-bulk with dryRun:false is carded', () => {
   const eff = resolve({ action: 'subscribe-bulk', dryRun: false });
   assert.equal(eff, 'subscribe-bulk');
+  // dryRun "false" is coerced to false before the handler runs, so it imports
+  // for real and must card too (flag-coercion-parity guard).
+  assert.equal(resolve({ action: 'subscribe-bulk', dryRun: 'false' }), 'subscribe-bulk');
   assert.ok(isCarded('subscribe-bulk'), 'the real import must show an approval card');
   assert.ok(!isReadOnly('subscribe-bulk'), 'the real import must never auto-approve');
 });
