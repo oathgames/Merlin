@@ -1159,6 +1159,98 @@ test('meta_set_url_tags cards only when confirm is literally true', () => {
   }
 });
 
+// ── 5e. in-place creative swap (2026-11-28) ──────────────────────────
+//
+// meta-swap-creative replaces the image and/or copy of ONE live single-image
+// ad by swapping it onto a new creative. Approval-gated WRITE, same preview
+// contract as meta-set-url-tags.
+
+test('meta_swap_ad_creative is reachable and sends every field byte-identical', async () => {
+  assert.ok(INTENT_ACTIONS.has('meta-swap-creative'), 'no intent tool routes to meta-swap-creative');
+  execFileCalls.length = 0;
+  await tool('meta_swap_ad_creative').handler({
+    brand: 'acme', adId: '120210000000000001', imagePath: 'D:/brands/acme/new.png',
+    headline: 'New headline', body: 'New body', description: 'New description',
+    confirm: true, approved: true,
+  });
+  const cmd = lastCmd();
+  assert.equal(cmd.action, 'meta-swap-creative');
+  assert.equal(cmd.adId, '120210000000000001');
+  assert.equal(cmd.imagePath, 'D:/brands/acme/new.png','Command.SwapImagePath is json "imagePath".');
+  assert.equal(cmd.headline, 'New headline', 'Command.SwapHeadline is json "headline".');
+  assert.equal(cmd.body, 'New body', 'Command.SwapBody is json "body".');
+  assert.equal(cmd.description, 'New description', 'Command.SwapDescription is json "description".');
+  assert.equal(cmd.confirm, true);
+  assert.equal(cmd.approved, true, 'the engine requireApproval() gate refuses the swap unless approved reaches it.');
+});
+
+test('meta_swap_ad_creative sends only the keys the engine accepts', async () => {
+  // The engine refuses unknown keys (validateMetaSwapCreativeKeys), so the
+  // handler must never add one.
+  execFileCalls.length = 0;
+  await tool('meta_swap_ad_creative').handler({ brand: 'acme', adId: '1', body: 'b', confirm: true, approved: true });
+  const allowed = new Set(['action', 'brand', 'adId', 'imagePath', 'headline', 'body', 'description', 'confirm', 'dryRun', 'approved']);
+  for (const k of Object.keys(lastCmd())) assert.ok(allowed.has(k), `engine would refuse key ${k}`);
+});
+
+test('meta_swap_ad_creative does NOT invent approval', async () => {
+  execFileCalls.length = 0;
+  await tool('meta_swap_ad_creative').handler({ brand: 'acme', adId: '1', headline: 'h', confirm: true });
+  const cmd = lastCmd();
+  assert.ok(!('approved' in cmd) || cmd.approved !== true, 'the handler must never auto-set approved.');
+});
+
+test('meta_swap_ad_creative refuses malformed input before hitting the binary', async () => {
+  for (const args of [
+    { brand: 'acme', headline: 'h' },
+    { brand: 'acme', adId: 'act_1', headline: 'h' },
+    { brand: 'acme', adId: '1' },
+    { brand: 'acme', adId: '1', headline: '   ' },
+    { brand: 'acme', adId: '1', imagePath: '' },
+  ]) {
+    execFileCalls.length = 0;
+    await tool('meta_swap_ad_creative').handler({ ...args, confirm: true, approved: true });
+    assert.equal(execFileCalls.length, 0, `must refuse locally: ${JSON.stringify(args)}`);
+  }
+});
+
+test('meta_swap_ad_creative routes to an always-cards action', () => {
+  const policySrc = fs.readFileSync(path.join(APP_DIR, 'mcp-approval-policy.js'), 'utf8');
+  assert.match(policySrc, /'mcp__merlin__meta_swap_ad_creative':\s*'duplicate'/,
+    "swaps the creative live spend serves; 'push' would make it eligible for in-cap auto-approve.");
+  const bashSrc = fs.readFileSync(path.join(APP_DIR, 'bash-approval-route.js'), 'utf8');
+  assert.match(bashSrc, /'meta-swap-creative'/, 'a Bash-routed engine call must card too.');
+  const engineList = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'engine-approval-actions.json'), 'utf8'));
+  assert.ok(JSON.stringify(engineList).includes('"meta-swap-creative"'), 'engine-approval-actions.json must mirror the engine list.');
+});
+
+test('meta_swap_ad_creative previews by default and never carries approval or confirm into a preview', async () => {
+  for (const extra of [{}, { approved: true }, { dryRun: true, confirm: true, approved: true }, { confirm: 'true', approved: true }]) {
+    execFileCalls.length = 0;
+    await tool('meta_swap_ad_creative').handler({ brand: 'acme', adId: '1', body: 'b', ...extra });
+    const cmd = lastCmd();
+    assert.equal(cmd.action, 'meta-swap-creative');
+    assert.ok(!('approved' in cmd), `a preview must never carry the write approval (${JSON.stringify(extra)})`);
+    assert.ok(!('confirm' in cmd), `a preview must never carry confirm (${JSON.stringify(extra)})`);
+    if (extra.dryRun) assert.equal(cmd.dryRun, true);
+  }
+});
+
+test('meta_swap_ad_creative cards only when confirm is literally true', () => {
+  const policy = require('./mcp-approval-policy');
+  const name = 'mcp__merlin__meta_swap_ad_creative';
+  for (const input of [{}, { dryRun: true }, { approved: true }, { confirm: 'true' }, { confirm: 1 },
+    { confirm: true, dryRun: true }]) {
+    assert.equal(policy.resolveMerlinAction(name, input).effectiveAction, 'dry-run',
+      `must be the read-only preview for ${JSON.stringify(input)}`);
+  }
+  for (const input of [{ confirm: true }, { confirm: true, approved: true }, { confirm: true, dryRun: false }]) {
+    const out = policy.resolveMerlinAction(name, input);
+    assert.equal(out.effectiveAction, 'duplicate', `must card for ${JSON.stringify(input)}`);
+    assert.ok(!policy.READ_ONLY_ACTIONS.has(out.effectiveAction));
+  }
+});
+
 // ── 6. Extraction sanity ─────────────────────────────────────────────
 
 test('extraction found enough to be trustworthy', { skip: SKIP_NO_ENGINE }, () => {

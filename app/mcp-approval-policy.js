@@ -388,6 +388,9 @@ const INTENT_TOOL_TO_ACTION = Object.freeze({
   // Same shape as meta_refresh_creative_spec: no new spend, but it changes
   // what already-flowing budget serves and resets learning. Always cards.
   'mcp__merlin__meta_set_url_tags':             'duplicate',
+  // meta_swap_ad_creative swaps ONE live ad onto a new creative with a new
+  // image and/or copy. Same shape as meta_set_url_tags. Always cards.
+  'mcp__merlin__meta_swap_ad_creative':         'duplicate',
   // meta_set_optimization_goal changes what an ALREADY-SPENDING ad set bids
   // for. Same shape as edit_ad_link: no new spend, but every dollar after the
   // edit buys something different, and the host cannot verify the new goal is
@@ -446,6 +449,7 @@ const INTENT_TOOL_LABELS = Object.freeze({
   'mcp__merlin__meta_edit_ad_link':             'Change a live Meta ad\'s destination URL',
   'mcp__merlin__meta_refresh_creative_spec':    'Rebuild a live Meta ad\'s creative enhancement settings',
   'mcp__merlin__meta_set_url_tags':             'Replace the UTM tags on live Meta ads',
+  'mcp__merlin__meta_swap_ad_creative':         'Replace the image or copy of a live Meta ad',
   'mcp__merlin__meta_create_custom_audience':   'Create a Meta custom audience',
   'mcp__merlin__meta_create_engagement_audience': 'Create a Meta Page/Instagram engagement audience',
   'mcp__merlin__meta_upload_customer_list': 'Upload a customer list as a Meta audience',
@@ -557,7 +561,10 @@ function resolveMerlinAction(toolName, input) {
   // confirm. So only a literal confirm === true without dryRun === true
   // cards; every other input, including confirm "true", is the read-only
   // 'dry-run' action, matching the engine exactly.
-  if (toolName === 'mcp__merlin__meta_set_url_tags'
+  // meta_swap_ad_creative follows the identical engine contract
+  // (runMetaSwapCreative previews before requireApproval unless confirm is
+  // true and dryRun is not), so it routes the same way.
+  if ((toolName === 'mcp__merlin__meta_set_url_tags' || toolName === 'mcp__merlin__meta_swap_ad_creative')
       && !(input && input.confirm === true && input.dryRun !== true)) {
     return { effectiveAction: 'dry-run', label: null };
   }

@@ -70,7 +70,7 @@ const BASH_SPEND = new Set([
   'meta-activate', 'meta-bulk-push', 'meta-duplicate', 'meta-clone-adset', 'meta-dpa-setup',
   'meta-create-campaign',
   'meta-setup', 'meta-setup-retargeting', 'meta-retarget',
-  'meta-edit-link', 'meta-refresh-creative-spec', 'meta-set-url-tags',
+  'meta-edit-link', 'meta-refresh-creative-spec', 'meta-set-url-tags', 'meta-swap-creative',
   'meta-set-optimization-goal', 'meta-set-attribution',
   // Batch status cards unless it can only pause (see BASH_PAUSE_ONLY_STATUS).
   'meta-batch-status', 'snapchat-batch-status',
