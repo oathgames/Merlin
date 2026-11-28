@@ -64,6 +64,7 @@
       "mcp__merlin__meta_set_frequency_cap": "Set a frequency cap on a Meta ad set",
       "mcp__merlin__meta_set_optimization_goal": "Change what a live Meta ad set optimizes for",
       "mcp__merlin__meta_set_url_tags": "Replace the UTM tags on live Meta ads",
+      "mcp__merlin__meta_swap_ad_creative": "Replace the image or copy of a live Meta ad",
       "mcp__merlin__meta_upload_customer_list": "Upload a customer list as a Meta audience",
       "mcp__merlin__tiktok_gmv_max_set_roi_target": "Change a TikTok GMV Max ROI target (a lower target lets GMV Max spend more)"
     },
@@ -96,6 +97,7 @@
       "mcp__merlin__meta_set_optimization_goal": "duplicate",
       "mcp__merlin__meta_set_url_tags": "duplicate",
       "mcp__merlin__meta_setup_account": "discover",
+      "mcp__merlin__meta_swap_ad_creative": "duplicate",
       "mcp__merlin__meta_upload_customer_list": "setup",
       "mcp__merlin__tiktok_audit": "audit",
       "mcp__merlin__tiktok_gmv_max_set_roi_target": "roi-target"
@@ -4827,6 +4829,63 @@
         }
       },
       "name": "meta_setup_account"
+    },
+    {
+      "annotations": {
+        "brandRequired": true,
+        "concurrency": {
+          "platform": "meta"
+        },
+        "costImpact": "spend",
+        "destructive": true,
+        "idempotent": true,
+        "preview": false
+      },
+      "description": "Replace the image and/or the copy (headline, body, description) of ONE live single-image Meta ad, keeping the same ad (same id, name, status, ad set, budget). Fields you omit are kept. PREVIEW BY DEFAULT: without confirm:true it only reads and shows the current and new value of every field, what is kept (page, Instagram identity, CTA, link, url_tags) and anything that cannot be carried; no image is uploaded. With confirm:true (and user approval) it uploads the image, creates a new creative, verifies it, switches the ad onto it and re-reads the ad. The old creative is kept for rollback. Video, carousel, catalog, boosted-post and partnership ads are refused. To change the landing link use meta_edit_link. The new creative starts without the old post's likes and comments, and switching resets the ad's learning.",
+      "input": {
+        "adId": {
+          "description": "The live ad to update (numeric Meta ad id). One ad per call.",
+          "type": "string"
+        },
+        "approved": {
+          "description": "Approval flag for a confirmed write. The engine REFUSES to write without it; set true only with explicit user approval. Ignored on a preview.",
+          "type": "boolean"
+        },
+        "body": {
+          "description": "New primary text (body). Omit to keep the current one.",
+          "type": "string"
+        },
+        "brand": {
+          "description": "Brand name",
+          "pattern": "^[a-z0-9_-]{1,100}$",
+          "type": "string"
+        },
+        "confirm": {
+          "description": "Set true ONLY to actually apply the change after the user has seen the preview. Without it the call is a read-only preview. A write also needs approval.",
+          "type": "boolean"
+        },
+        "description": {
+          "description": "New description (the line under the headline). Omit to keep the current one.",
+          "type": "string"
+        },
+        "dryRun": {
+          "description": "Force a read-only preview even if confirm is set.",
+          "type": "boolean"
+        },
+        "headline": {
+          "description": "New headline. Omit to keep the current one.",
+          "type": "string"
+        },
+        "idempotencyKey": {
+          "description": "Caller-supplied key for retry safety. Same key + same inputs = same result (24h cache). Strongly recommended for any auto-mode retry loop.",
+          "type": "string"
+        },
+        "imagePath": {
+          "description": "Absolute path to the new image (JPG, PNG, GIF or BMP, max 30MB). Omit to keep the current image.",
+          "type": "string"
+        }
+      },
+      "name": "meta_swap_ad_creative"
     },
     {
       "annotations": {

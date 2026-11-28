@@ -388,6 +388,9 @@ const INTENT_TOOL_TO_ACTION = Object.freeze({
   // Same shape as meta_refresh_creative_spec: no new spend, but it changes
   // what already-flowing budget serves and resets learning. Always cards.
   'mcp__merlin__meta_set_url_tags':             'duplicate',
+  // meta_swap_ad_creative swaps ONE live ad onto a new creative with a new
+  // image and/or copy. Same shape as meta_set_url_tags. Always cards.
+  'mcp__merlin__meta_swap_ad_creative':         'duplicate',
   // meta_set_optimization_goal changes what an ALREADY-SPENDING ad set bids
   // for. Same shape as edit_ad_link: no new spend, but every dollar after the
   // edit buys something different, and the host cannot verify the new goal is
@@ -446,6 +449,7 @@ const INTENT_TOOL_LABELS = Object.freeze({
   'mcp__merlin__meta_edit_ad_link':             'Change a live Meta ad\'s destination URL',
   'mcp__merlin__meta_refresh_creative_spec':    'Rebuild a live Meta ad\'s creative enhancement settings',
   'mcp__merlin__meta_set_url_tags':             'Replace the UTM tags on live Meta ads',
+  'mcp__merlin__meta_swap_ad_creative':         'Replace the image or copy of a live Meta ad',
   'mcp__merlin__meta_create_custom_audience':   'Create a Meta custom audience',
   'mcp__merlin__meta_create_engagement_audience': 'Create a Meta Page/Instagram engagement audience',
   'mcp__merlin__meta_upload_customer_list': 'Upload a customer list as a Meta audience',
@@ -456,6 +460,51 @@ const INTENT_TOOL_LABELS = Object.freeze({
   'mcp__merlin__meta_create_campaign':          'Create an empty PAUSED Meta campaign',
   'mcp__merlin__meta_set_frequency_cap':        'Set a frequency cap on a Meta ad set',
 });
+
+// REGRESSION GUARD (2026-11-28, flag-coercion-parity): the policy classifies
+// the RAW tool input, but the handler runs on the input AFTER
+// coerceArgsToSchema (mcp-define-tool.js step 0b), which turns a z.boolean()
+// field sent as the string "true" / "false" into the boolean (safeParse
+// fails, JSON.parse then re-validates). Comparing only the raw value let
+// confirm:"true" classify as the auto-approved 'dry-run' while the handler
+// saw confirm === true and ran the live write with no card. Every write/read
+// flag decision below therefore asks "would EITHER reading (raw, or the value
+// the handler will execute) make this a write?" and cards if so. Over-carding
+// is the only allowed disagreement; under-carding never is. The parity test
+// in mcp-approval-policy.test.js runs the REAL zod schema through
+// coerceArgsToSchema so this mirror cannot drift from the coercion.
+function coercedBooleanFlag(value) {
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'string') {
+    try {
+      const decoded = JSON.parse(value);
+      if (typeof decoded === 'boolean') return decoded;
+    } catch { /* not JSON: coerceArgsToSchema leaves it raw too */ }
+  }
+  return value;
+}
+
+// The flag's possible readings: the raw value and the value the handler
+// executes after coercion. Deduplicated so callers can use .some().
+function flagReadings(input, key) {
+  const raw = input ? input[key] : undefined;
+  const coerced = coercedBooleanFlag(raw);
+  return raw === coerced ? [raw] : [raw, coerced];
+}
+
+// True when the input could run as a confirmed write under either reading:
+// confirm === true and dryRun !== true, per the engine's contract.
+function confirmedWriteUnderAnyReading(input) {
+  const confirms = flagReadings(input, 'confirm');
+  const dryRuns = flagReadings(input, 'dryRun');
+  return confirms.some((c) => c === true) && dryRuns.some((d) => d !== true);
+}
+
+// True when dryRun could be exactly false under either reading (the
+// "dry run unless literally false" tools).
+function dryRunFalseUnderAnyReading(input) {
+  return flagReadings(input, 'dryRun').some((d) => d === false);
+}
 
 /**
  * Resolve the effective routing action for a Merlin MCP call.
@@ -490,7 +539,7 @@ function resolveMerlinAction(toolName, input) {
   // already in SPEND_ACTIONS by name. The new reads are named explicitly.
   if (toolName === 'mcp__merlin__snapchat') {
     if (rawAction === 'build-architecture') {
-      return { effectiveAction: (input && input.dryRun === false) ? 'duplicate' : 'dry-run', label: null };
+      return { effectiveAction: dryRunFalseUnderAnyReading(input) ? 'duplicate' : 'dry-run', label: null };
     }
     if (rawAction === 'create-ad-squad') return { effectiveAction: 'duplicate', label: null };
     if (rawAction === 'create-audience') return { effectiveAction: 'setup', label: null };
@@ -532,7 +581,7 @@ function resolveMerlinAction(toolName, input) {
     if (rawAction === 'catalogs' || rawAction === 'pixel-stats') return { effectiveAction: 'list', label: null };
     if (rawAction === 'create-product-set') return { effectiveAction: 'setup', label: null };
     if (rawAction === 'dpa-setup') {
-      return { effectiveAction: (input && input.dryRun === false) ? 'duplicate' : 'dry-run', label: null };
+      return { effectiveAction: dryRunFalseUnderAnyReading(input) ? 'duplicate' : 'dry-run', label: null };
     }
     // REGRESSION GUARD (2026-11-16, snapchat-dpa-template): profiles lists the
     // organization's Public Profiles (one GET) and routes to 'list'.
@@ -548,17 +597,21 @@ function resolveMerlinAction(toolName, input) {
   // rule), so only that exact value routes to the carded 'subscribe-bulk'.
   // Anything else is the read-only plan and auto-approves as 'dry-run'.
   if (toolName === 'mcp__merlin__klaviyo' && rawAction === 'subscribe-bulk') {
-    return { effectiveAction: (input && input.dryRun === false) ? 'subscribe-bulk' : 'dry-run', label: null };
+    return { effectiveAction: dryRunFalseUnderAnyReading(input) ? 'subscribe-bulk' : 'dry-run', label: null };
   }
   if (rawAction) return { effectiveAction: rawAction, label: null };
   // meta_set_url_tags is a pure read in the engine UNLESS confirm is true
   // (batched GETs only, no creative POST, no swap; runMetaSetURLTags returns
   // before requireApproval), and dryRun:true forces that read even with
   // confirm. So only a literal confirm === true without dryRun === true
-  // cards; every other input, including confirm "true", is the read-only
-  // 'dry-run' action, matching the engine exactly.
-  if (toolName === 'mcp__merlin__meta_set_url_tags'
-      && !(input && input.confirm === true && input.dryRun !== true)) {
+  // cards. A string flag is judged under BOTH readings (raw, and the boolean
+  // coerceArgsToSchema hands the handler), so confirm "true" cards: see the
+  // flag-coercion-parity REGRESSION GUARD above.
+  // meta_swap_ad_creative follows the identical engine contract
+  // (runMetaSwapCreative previews before requireApproval unless confirm is
+  // true and dryRun is not), so it routes the same way.
+  if ((toolName === 'mcp__merlin__meta_set_url_tags' || toolName === 'mcp__merlin__meta_swap_ad_creative')
+      && !confirmedWriteUnderAnyReading(input)) {
     return { effectiveAction: 'dry-run', label: null };
   }
   const mapped = INTENT_TOOL_TO_ACTION[toolName];
@@ -709,6 +762,7 @@ module.exports = {
   INTENT_TOOL_TO_ACTION,
   INTENT_TOOL_LABELS,
   resolveMerlinAction,
+  coercedBooleanFlag,
   isDestructiveShell,
   classifyLongTailApproval,
   budgetChangeCard,

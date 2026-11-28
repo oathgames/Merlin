@@ -260,7 +260,11 @@ test('every snapchat write always cards; reads and a dry-run build never do (Rul
   const realDpa = resolve({ action: 'dpa-setup', dryRun: false, approved: true });
   assert.equal(realDpa, 'duplicate', 'a real dpa-setup must route to the always-carded duplicate');
   assert.ok(approvalPolicy.SPEND_ACTIONS.has(realDpa), 'a real dpa-setup must always card');
-  for (const input of [{}, { dryRun: true }, { dryRun: undefined }, { dryRun: 'false' }, { dryRun: 0 }]) {
+  // dryRun "false" is coerced to false before the handler runs (real zod),
+  // so it builds and must card (flag-coercion-parity guard).
+  assert.equal(resolve({ action: 'dpa-setup', dryRun: 'false' }), 'duplicate');
+  assert.equal(resolve({ action: 'build-architecture', dryRun: 'false' }), 'duplicate');
+  for (const input of [{}, { dryRun: true }, { dryRun: undefined }, { dryRun: 'true' }, { dryRun: 0 }]) {
     const a = resolve({ action: 'dpa-setup', ...input });
     assert.equal(a, 'dry-run', `only dryRun:false builds; input ${JSON.stringify(input)} must plan (got '${a}')`);
     assert.ok(approvalPolicy.READ_ONLY_ACTIONS.has(a));

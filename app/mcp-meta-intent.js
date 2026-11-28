@@ -1046,6 +1046,75 @@ function buildMetaIntentTools({ tool, z, ctx, defineTool, runBinary, validateBud
     },
   }, tool, z, ctx));
 
+  // ── meta_swap_ad_creative ──────────────────────────────────────────
+  //
+  // Replace the image and/or copy (headline, body, description) of ONE live
+  // single-image Meta link ad in place (see autocmo-core/meta_swap_creative.go).
+  // The ad id, name, status, ad set and budget never change: the engine
+  // builds a new creative that keeps the page, Instagram identity, CTA, link
+  // and url_tags, creates it through the creative chokepoint, and switches
+  // the ad onto it. Video, carousel, catalog, asset-feed, boosted-post and
+  // partnership ads are refused with nothing written. The new creative is
+  // verified before the swap and the ad is re-read after it; the old
+  // creative is never deleted so a rollback is one swap back.
+  //
+  // PREVIEW BY DEFAULT, same contract as meta_set_url_tags: anything but
+  // confirm === true routes to the read-only 'dry-run' action, and a preview
+  // never carries approved/confirm. costImpact 'spend' because a write swaps
+  // what an already-spending ad serves (and resets its learning), so it takes
+  // the always-cards path. The engine refuses a write without approved:true.
+  tools.push(defineTool({
+    name: 'meta_swap_ad_creative',
+    description: 'Replace the image and/or the copy (headline, body, description) of ONE live single-image Meta ad, keeping the same ad (same id, name, status, ad set, budget). Fields you omit are kept. PREVIEW BY DEFAULT: without confirm:true it only reads and shows the current and new value of every field, what is kept (page, Instagram identity, CTA, link, url_tags) and anything that cannot be carried; no image is uploaded. With confirm:true (and user approval) it uploads the image, creates a new creative, verifies it, switches the ad onto it and re-reads the ad. The old creative is kept for rollback. Video, carousel, catalog, boosted-post and partnership ads are refused. To change the landing link use meta_edit_link. The new creative starts without the old post\'s likes and comments, and switching resets the ad\'s learning.',
+    destructive: true,
+    // Re-running converges: a request identical to the live creative is skipped.
+    idempotent: true,
+    costImpact: 'spend',
+    brandRequired: true,
+    concurrency: { platform: 'meta' },
+    preview: false,
+    input: {
+      brand: brandSchema.describe('Brand name'),
+      adId: z.string().describe('The live ad to update (numeric Meta ad id). One ad per call.'),
+      imagePath: z.string().optional().describe('Absolute path to the new image (JPG, PNG, GIF or BMP, max 30MB). Omit to keep the current image.'),
+      headline: z.string().optional().describe('New headline. Omit to keep the current one.'),
+      body: z.string().optional().describe('New primary text (body). Omit to keep the current one.'),
+      description: z.string().optional().describe('New description (the line under the headline). Omit to keep the current one.'),
+      confirm: z.boolean().optional().describe('Set true ONLY to actually apply the change after the user has seen the preview. Without it the call is a read-only preview. A write also needs approval.'),
+      dryRun: z.boolean().optional().describe('Force a read-only preview even if confirm is set.'),
+      approved: z.boolean().optional().describe('Approval flag for a confirmed write. The engine REFUSES to write without it; set true only with explicit user approval. Ignored on a preview.'),
+    },
+    handler: async (args) => {
+      const adId = String(args.adId || '').trim();
+      if (!/^\d+$/.test(adId)) {
+        return validationEnvelope(`adId must be a numeric Meta ad id (got ${JSON.stringify(args.adId)}).`);
+      }
+      const fields = ['imagePath', 'headline', 'body', 'description'];
+      for (const k of fields) {
+        if (args[k] !== undefined && (typeof args[k] !== 'string' || !args[k].trim())) {
+          return validationEnvelope(`${k} was sent empty. Omit it to keep the current value.`);
+        }
+      }
+      if (!fields.some((k) => args[k] !== undefined)) {
+        return validationEnvelope('Nothing to swap: give at least one of imagePath, headline, body or description.');
+      }
+      const out = { ...args, adId };
+      const write = args.confirm === true && args.dryRun !== true;
+      if (!write) {
+        // A preview never carries the write approval or the confirm flag, so
+        // it can never be mistaken for (or upgraded into) the live swap.
+        delete out.approved;
+        delete out.confirm;
+        return toEnvelope(await runBinary(ctx, 'meta-swap-creative', out), {
+          nextSuggested: ['meta_swap_ad_creative'],
+        });
+      }
+      return toEnvelope(await runBinary(ctx, 'meta-swap-creative', out), {
+        nextSuggested: ['meta_review_performance'],
+      });
+    },
+  }, tool, z, ctx));
+
   // ── meta_set_existing_customers ────────────────────
   // Advertising Settings -> existing customers. ACCOUNT-LEVEL with REPLACE
   // semantics, which is why it cards despite spending nothing: a wrong list

@@ -539,5 +539,6 @@ module.exports = {
   validateDefinition,
   enrichSchema,
   wrapHandler,
+  coerceArgsToSchema,
   VALID_COST_IMPACTS,
 };

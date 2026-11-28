@@ -1143,19 +1143,207 @@ test('meta_set_url_tags acknowledgePartnership reaches a confirmed write', async
   assert.ok(!cmd.dryRun);
 });
 
-test('meta_set_url_tags cards only when confirm is literally true', () => {
+test('meta_set_url_tags cards whenever the handler would see confirm true', () => {
   const policy = require('./mcp-approval-policy');
   const name = 'mcp__merlin__meta_set_url_tags';
   assert.ok(policy.READ_ONLY_ACTIONS.has('dry-run'), 'the engine preview is a pure read');
-  for (const input of [{}, { dryRun: true }, { approved: true }, { confirm: 'true' }, { confirm: 1 },
-    { confirm: true, dryRun: true }]) {
+  for (const input of [{}, { dryRun: true }, { approved: true }, { confirm: 1 }, { confirm: 'yes' },
+    { confirm: true, dryRun: true }, { confirm: 'true', dryRun: true }]) {
     const out = policy.resolveMerlinAction(name, input);
     assert.equal(out.effectiveAction, 'dry-run', `must be the read-only preview for ${JSON.stringify(input)}`);
   }
-  for (const input of [{ confirm: true }, { confirm: true, approved: true }, { confirm: true, dryRun: false }]) {
+  // confirm "true" is coerced to true before the handler runs, so it is a
+  // write and must card (flag-coercion-parity guard).
+  for (const input of [{ confirm: true }, { confirm: true, approved: true }, { confirm: true, dryRun: false },
+    { confirm: 'true' }, { confirm: 'true', approved: true }, { confirm: true, dryRun: 'false' }]) {
     const out = policy.resolveMerlinAction(name, input);
     assert.equal(out.effectiveAction, 'duplicate', `must card for ${JSON.stringify(input)}`);
     assert.ok(!policy.READ_ONLY_ACTIONS.has(out.effectiveAction));
+  }
+});
+
+// ── 5e. in-place creative swap (2026-11-28) ──────────────────────────
+//
+// meta-swap-creative replaces the image and/or copy of ONE live single-image
+// ad by swapping it onto a new creative. Approval-gated WRITE, same preview
+// contract as meta-set-url-tags.
+
+test('meta_swap_ad_creative is reachable and sends every field byte-identical', async () => {
+  assert.ok(INTENT_ACTIONS.has('meta-swap-creative'), 'no intent tool routes to meta-swap-creative');
+  execFileCalls.length = 0;
+  await tool('meta_swap_ad_creative').handler({
+    brand: 'acme', adId: '120210000000000001', imagePath: 'D:/brands/acme/new.png',
+    headline: 'New headline', body: 'New body', description: 'New description',
+    confirm: true, approved: true,
+  });
+  const cmd = lastCmd();
+  assert.equal(cmd.action, 'meta-swap-creative');
+  assert.equal(cmd.adId, '120210000000000001');
+  assert.equal(cmd.imagePath, 'D:/brands/acme/new.png','Command.SwapImagePath is json "imagePath".');
+  assert.equal(cmd.headline, 'New headline', 'Command.SwapHeadline is json "headline".');
+  assert.equal(cmd.body, 'New body', 'Command.SwapBody is json "body".');
+  assert.equal(cmd.description, 'New description', 'Command.SwapDescription is json "description".');
+  assert.equal(cmd.confirm, true);
+  assert.equal(cmd.approved, true, 'the engine requireApproval() gate refuses the swap unless approved reaches it.');
+});
+
+test('meta_swap_ad_creative sends only the keys the engine accepts', async () => {
+  // The engine refuses unknown keys (validateMetaSwapCreativeKeys), so the
+  // handler must never add one.
+  execFileCalls.length = 0;
+  await tool('meta_swap_ad_creative').handler({ brand: 'acme', adId: '1', body: 'b', confirm: true, approved: true });
+  const allowed = new Set(['action', 'brand', 'adId', 'imagePath', 'headline', 'body', 'description', 'confirm', 'dryRun', 'approved']);
+  for (const k of Object.keys(lastCmd())) assert.ok(allowed.has(k), `engine would refuse key ${k}`);
+});
+
+test('meta_swap_ad_creative does NOT invent approval', async () => {
+  execFileCalls.length = 0;
+  await tool('meta_swap_ad_creative').handler({ brand: 'acme', adId: '1', headline: 'h', confirm: true });
+  const cmd = lastCmd();
+  assert.ok(!('approved' in cmd) || cmd.approved !== true, 'the handler must never auto-set approved.');
+});
+
+test('meta_swap_ad_creative refuses malformed input before hitting the binary', async () => {
+  for (const args of [
+    { brand: 'acme', headline: 'h' },
+    { brand: 'acme', adId: 'act_1', headline: 'h' },
+    { brand: 'acme', adId: '1' },
+    { brand: 'acme', adId: '1', headline: '   ' },
+    { brand: 'acme', adId: '1', imagePath: '' },
+  ]) {
+    execFileCalls.length = 0;
+    await tool('meta_swap_ad_creative').handler({ ...args, confirm: true, approved: true });
+    assert.equal(execFileCalls.length, 0, `must refuse locally: ${JSON.stringify(args)}`);
+  }
+});
+
+test('meta_swap_ad_creative routes to an always-cards action', () => {
+  const policySrc = fs.readFileSync(path.join(APP_DIR, 'mcp-approval-policy.js'), 'utf8');
+  assert.match(policySrc, /'mcp__merlin__meta_swap_ad_creative':\s*'duplicate'/,
+    "swaps the creative live spend serves; 'push' would make it eligible for in-cap auto-approve.");
+  const bashSrc = fs.readFileSync(path.join(APP_DIR, 'bash-approval-route.js'), 'utf8');
+  assert.match(bashSrc, /'meta-swap-creative'/, 'a Bash-routed engine call must card too.');
+  const engineList = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'engine-approval-actions.json'), 'utf8'));
+  assert.ok(JSON.stringify(engineList).includes('"meta-swap-creative"'), 'engine-approval-actions.json must mirror the engine list.');
+});
+
+test('meta_swap_ad_creative previews by default and never carries approval or confirm into a preview', async () => {
+  for (const extra of [{}, { approved: true }, { dryRun: true, confirm: true, approved: true }, { confirm: 'true', approved: true }]) {
+    execFileCalls.length = 0;
+    await tool('meta_swap_ad_creative').handler({ brand: 'acme', adId: '1', body: 'b', ...extra });
+    const cmd = lastCmd();
+    assert.equal(cmd.action, 'meta-swap-creative');
+    assert.ok(!('approved' in cmd), `a preview must never carry the write approval (${JSON.stringify(extra)})`);
+    assert.ok(!('confirm' in cmd), `a preview must never carry confirm (${JSON.stringify(extra)})`);
+    if (extra.dryRun) assert.equal(cmd.dryRun, true);
+  }
+});
+
+test('meta_swap_ad_creative cards whenever the handler would see confirm true', () => {
+  const policy = require('./mcp-approval-policy');
+  const name = 'mcp__merlin__meta_swap_ad_creative';
+  for (const input of [{}, { dryRun: true }, { approved: true }, { confirm: 1 }, { confirm: 'yes' },
+    { confirm: true, dryRun: true }, { confirm: 'true', dryRun: true }]) {
+    assert.equal(policy.resolveMerlinAction(name, input).effectiveAction, 'dry-run',
+      `must be the read-only preview for ${JSON.stringify(input)}`);
+  }
+  // confirm "true" is coerced to true before the handler runs, so it is a
+  // write and must card (flag-coercion-parity guard).
+  for (const input of [{ confirm: true }, { confirm: true, approved: true }, { confirm: true, dryRun: false },
+    { confirm: 'true' }, { confirm: 'true', approved: true }, { confirm: true, dryRun: 'false' }]) {
+    const out = policy.resolveMerlinAction(name, input);
+    assert.equal(out.effectiveAction, 'duplicate', `must card for ${JSON.stringify(input)}`);
+    assert.ok(!policy.READ_ONLY_ACTIONS.has(out.effectiveAction));
+  }
+});
+
+// ── 5f. flag-coercion parity with REAL zod (2026-11-28) ──────────────
+//
+// The makeZ stub above passes every value through safeParse unchanged, which
+// hid this: the policy classifies the RAW input, while the handler runs on the
+// input after coerceArgsToSchema with the real zod schema, where the string
+// "true" becomes the boolean true. confirm:"true" classified as the
+// auto-approved 'dry-run' while the handler ran the live write. These tests
+// build the registry with the real zod and drive the real wrapped handler, so
+// classification and execution are judged on the values each actually sees.
+
+const REAL_TOOLS = (() => {
+  const { z } = require('zod');
+  const entries = [];
+  buildTools((name, description, schema, handler, options) => {
+    entries.push({ name, description, schema, handler, options });
+    return { name };
+  }, z, makeCtx());
+  return entries;
+})();
+
+function realTool(name) {
+  const t = REAL_TOOLS.find((e) => e.name === name);
+  assert.ok(t, `tool ${name} must be registered with real zod`);
+  return t;
+}
+
+const FLAG_VALUES = [undefined, true, false, 'true', 'false', ' true ', 'TRUE', 1, 0, null, 'yes', '"true"'];
+
+for (const [toolName, baseArgs] of [
+  ['meta_swap_ad_creative', { brand: 'acme', adId: '1', body: 'b', approved: true }],
+  ['meta_set_url_tags', { brand: 'acme', adIds: ['1'], approved: true }],
+]) {
+  test(`${toolName}: a call the handler executes as a write is never classified read-only (real zod)`, async () => {
+    const policy = require('./mcp-approval-policy');
+    for (const confirm of FLAG_VALUES) {
+      for (const dryRun of FLAG_VALUES) {
+        const input = { ...baseArgs };
+        if (confirm !== undefined) input.confirm = confirm;
+        if (dryRun !== undefined) input.dryRun = dryRun;
+        const action = policy.resolveMerlinAction(`mcp__merlin__${toolName}`, input).effectiveAction;
+        execFileCalls.length = 0;
+        await realTool(toolName).handler({ ...input });
+        if (execFileCalls.length === 0) continue; // refused locally, nothing ran
+        const cmd = lastCmd();
+        const wrote = cmd.confirm === true && cmd.dryRun !== true;
+        const label = JSON.stringify({ confirm, dryRun });
+        if (wrote) {
+          assert.ok(!policy.READ_ONLY_ACTIONS.has(action),
+            `${label}: handler ran the live write but the policy auto-approved it as '${action}'`);
+          assert.equal(action, 'duplicate', `${label}: a write must take the always-cards slot`);
+        } else {
+          assert.ok(!('approved' in cmd), `${label}: a preview must never carry the model-supplied approved`);
+          assert.ok(!('confirm' in cmd), `${label}: a preview must never carry confirm`);
+        }
+      }
+    }
+  });
+}
+
+test('dryRun-gated builds card whenever the coerced dryRun the handler sees is false (real zod)', () => {
+  const policy = require('./mcp-approval-policy');
+  const { coerceArgsToSchema } = require('./mcp-define-tool');
+  for (const [toolName, action] of [
+    ['snapchat', 'build-architecture'], ['snapchat', 'dpa-setup'], ['klaviyo', 'subscribe-bulk'],
+  ]) {
+    const shape = realTool(toolName).schema;
+    for (const dryRun of FLAG_VALUES) {
+      const input = { action };
+      if (dryRun !== undefined) input.dryRun = dryRun;
+      const seen = coerceArgsToSchema(input, shape);
+      const eff = policy.resolveMerlinAction(`mcp__merlin__${toolName}`, input).effectiveAction;
+      if (seen.dryRun === false) {
+        assert.notEqual(eff, 'dry-run',
+          `${toolName} ${action} dryRun=${JSON.stringify(dryRun)}: the handler builds for real but the policy auto-approved it`);
+      }
+    }
+  }
+});
+
+test('coercedBooleanFlag mirrors coerceArgsToSchema on a real z.boolean() field', () => {
+  const policy = require('./mcp-approval-policy');
+  const { coerceArgsToSchema } = require('./mcp-define-tool');
+  const { z } = require('zod');
+  const shape = { flag: z.boolean().optional() };
+  for (const v of [...FLAG_VALUES, '', 'null', '[true]', '{}', 'false ', '\ttrue\n']) {
+    const coerced = coerceArgsToSchema(v === undefined ? {} : { flag: v }, shape).flag;
+    assert.deepEqual(policy.coercedBooleanFlag(v), coerced, `mirror drifted for ${JSON.stringify(v)}`);
   }
 });
 
