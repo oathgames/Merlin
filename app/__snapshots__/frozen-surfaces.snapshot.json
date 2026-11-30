@@ -467,14 +467,12 @@
           "type": "string"
         },
         "stats": {
-          "_reason": "Cannot read properties of undefined (reading '_zod')",
-          "_unrepresentable": {
-            "description": "Required for stats. Map output labels to Alia stat objects. Names: emailSignupCount, emailSignupRate, phoneSignupCount, phoneSignupRate, emailOptInCount, emailOptInRate, smsOptInCount, smsOptInRate, usersCount, popupViewsCount, popupViewRate, bounceRate, attributedOrderCount, attributedSalesSum, attributedConversionRate, attributedAOV, attributedLTV, attributedRepurchaseRate. Attribution stats may require maxMsSinceSignup and/or orderValueType (pre-discount|post-discount). Example: {sales:{name:\"attributedSalesSum\",orderValueType:\"post-discount\",maxMsSinceSignup:2592000000}}.",
-            "inner": {
-              "type": "record"
-            },
-            "type": "optional"
-          }
+          "additionalProperties": {},
+          "description": "Required for stats. Map output labels to Alia stat objects. Names: emailSignupCount, emailSignupRate, phoneSignupCount, phoneSignupRate, emailOptInCount, emailOptInRate, smsOptInCount, smsOptInRate, usersCount, popupViewsCount, popupViewRate, bounceRate, attributedOrderCount, attributedSalesSum, attributedConversionRate, attributedAOV, attributedLTV, attributedRepurchaseRate. Attribution stats may require maxMsSinceSignup and/or orderValueType (pre-discount|post-discount). Example: {sales:{name:\"attributedSalesSum\",orderValueType:\"post-discount\",maxMsSinceSignup:2592000000}}.",
+          "propertyNames": {
+            "type": "string"
+          },
+          "type": "object"
         }
       },
       "name": "alia"
@@ -1776,14 +1774,14 @@
           "type": "string"
         },
         "analyticsStreamSettings": {
-          "_reason": "Cannot read properties of undefined (reading '_zod')",
-          "_unrepresentable": {
-            "description": "For update-stream-settings: sparse map of Enhanced Measurement toggles. Keys: streamEnabled (master switch), scrollsEnabled, outboundClicksEnabled, siteSearchEnabled, videoEngagementEnabled, fileDownloadsEnabled, formInteractionsEnabled, pageChangesEnabled (SPA route changes). Only the keys you pass are changed. Turning on a sub-signal while the master switch is off is refused, since it would collect nothing. Include streamEnabled:true in the same call.",
-            "inner": {
-              "type": "record"
-            },
-            "type": "optional"
-          }
+          "additionalProperties": {
+            "type": "boolean"
+          },
+          "description": "For update-stream-settings: sparse map of Enhanced Measurement toggles. Keys: streamEnabled (master switch), scrollsEnabled, outboundClicksEnabled, siteSearchEnabled, videoEngagementEnabled, fileDownloadsEnabled, formInteractionsEnabled, pageChangesEnabled (SPA route changes). Only the keys you pass are changed. Turning on a sub-signal while the master switch is off is refused, since it would collect nothing. Include streamEnabled:true in the same call.",
+          "propertyNames": {
+            "type": "string"
+          },
+          "type": "object"
         },
         "approved": {
           "description": "Approval flag for write actions. Set by the Electron approval card; set true here only with explicit user approval to proceed.",
@@ -1816,14 +1814,12 @@
           "type": "number"
         },
         "patchBody": {
-          "_reason": "Cannot read properties of undefined (reading '_zod')",
-          "_unrepresentable": {
-            "description": "For update-property-settings: field map. Allowed: industryCategory, timeZone, currencyCode, displayName.",
-            "inner": {
-              "type": "record"
-            },
-            "type": "optional"
-          }
+          "additionalProperties": {},
+          "description": "For update-property-settings: field map. Allowed: industryCategory, timeZone, currencyCode, displayName.",
+          "propertyNames": {
+            "type": "string"
+          },
+          "type": "object"
         },
         "preview": {
           "description": "If true, return the exact payload that would be sent without executing. Returns a confirm_token you can pass on a follow-up call to actually execute.",
@@ -6352,14 +6348,12 @@
           "type": "string"
         },
         "productSetFilter": {
-          "_reason": "Cannot read properties of undefined (reading '_zod')",
-          "_unrepresentable": {
-            "description": "create-product-set / dpa-setup: Snapchat product set filter, a JSON object of upper-case attribute rules, for example {\"CUSTOM_LABEL_0\":{\"EQ\":\"sale\"}}. Combine rules with AND / OR lists.",
-            "inner": {
-              "type": "record"
-            },
-            "type": "optional"
-          }
+          "additionalProperties": {},
+          "description": "create-product-set / dpa-setup: Snapchat product set filter, a JSON object of upper-case attribute rules, for example {\"CUSTOM_LABEL_0\":{\"EQ\":\"sale\"}}. Combine rules with AND / OR lists.",
+          "propertyNames": {
+            "type": "string"
+          },
+          "type": "object"
         },
         "productSetId": {
           "description": "dpa-setup: the product set the ads show, or \"default\" for the whole catalog. Alternatively pass productSetName + productSetFilter to create or reuse a set.",
@@ -7111,14 +7105,12 @@
           "type": "string"
         },
         "edl": {
-          "_reason": "Cannot read properties of undefined (reading '_zod')",
-          "_unrepresentable": {
-            "description": "The timeline as an inline JSON object. Validated in full by the engine, which reports every problem at once. Pass this or edlPath, not both.",
-            "inner": {
-              "type": "record"
-            },
-            "type": "optional"
-          }
+          "additionalProperties": {},
+          "description": "The timeline as an inline JSON object. Validated in full by the engine, which reports every problem at once. Pass this or edlPath, not both.",
+          "propertyNames": {
+            "type": "string"
+          },
+          "type": "object"
         },
         "edlPath": {
           "description": "Path to an .edl.json file holding the timeline. Use this when the timeline should be reviewed or version-controlled before rendering.",
