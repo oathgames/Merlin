@@ -26,6 +26,15 @@ jobs:
   test:
     name: Run app/*.test.js
     runs-on: ubuntu-latest
+    # onnxruntime-node (transitive via kokoro-js) runs a postinstall that, on
+    # linux-x64 only, downloads CUDA execution-provider binaries from the
+    # microsoft/onnxruntime v1.21.0 release. That asset now returns 404, so
+    # `npm ci` failed before any test ran (red on main since e7845f3). Merlin
+    # never uses the CUDA EP (TTS runs on CPU, and installers are mac/win
+    # only), so skip the download. Documented switch in onnxruntime-node's
+    # script/install.js.
+    env:
+      ONNXRUNTIME_NODE_INSTALL_CUDA: skip
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
