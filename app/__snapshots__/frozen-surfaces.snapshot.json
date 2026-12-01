@@ -2500,6 +2500,17 @@
         "templateName": {
           "description": "Display name for the template (create/update). For image-upload, the single filename inside dir to upload instead of the whole folder (e.g. \"01_Welcome.png\").",
           "type": "string"
+        },
+        "transactional": {
+          "description": "template-create / template-update / flow-set-message-template only. Default false. Set true ONLY when the user says this email is transactional (receipt, password reset) and it has no unsubscribe tag: it waives just the missing-unsubscribe refusal, never a broken tag. Pass it again on every update. Never set it to get a marketing email past the refusal. On flow-set-message-template it also needs the message to be marked transactional in Klaviyo. Not for flow-create, flows-bulk-import or templates-bulk-upload.",
+          "type": "boolean"
+        },
+        "transactionalFiles": {
+          "description": "templates-bulk-upload only. Exact file names in dir (with extension) the user confirmed are transactional and may have no unsubscribe tag. Any name that matches no file stops the upload before anything is sent.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "name": "klaviyo"
@@ -7388,8 +7399,8 @@
       "owner": "ryan"
     },
     {
-      "bodyBytes": 28040,
-      "bodySha256": "301de937ff02c04b99e3b0fda067689f3c2340e85ecb8ed39d8ae572cfb001da",
+      "bodyBytes": 29246,
+      "bodySha256": "51657c8c8ace5fa4a19570bc64af63a6ca455b29f0865bfe7511eaf6c4a2cbef",
       "bytes_justification": "27KB — owned channels (email + SMS + Reddit organic + competitor intel) share attribution models, compliance requirements, and deliverability/cadence reasoning. Splitting email and SMS into separate skills would duplicate the RFM segmentation, attribution, and benchmark tables; SMS flows mirror email flows by design so they belong side-by-side. The Klaviyo template-bulk-upload + flows-bulk-import routing block lives here (not in merlin-content) because it's about pushing prepared HTMLs and email automations into the backend, not authoring creative — pairing them with email flows + RFM benchmarks keeps the agent on a single mental model. Postscript automation API (added 2026-04-29) shipped the bulk-import-flow surface with full token-swap + TCPA gate documentation here; v1.20.7 (2026-04-29 evening) added the symmetric Klaviyo Flows API with CAN-SPAM gate. Hard-capped at 30KB before splitting.",
       "description": "Use when the user wants Discord notifications, Slack posts, email marketing (Klaviyo audit, campaign creation, cold outbound, flows, deliverability, RFM segmentation), SMS marketing (Postscript/Attentive/Klaviyo SMS, TCPA compliance, A2P 10DLC, flows, campaign cadence), Reddit organic prospecting/drafting/posting, Threads posts, competitor ad intelligence via Meta Ad Library, or any non-paid social/community channel. Covers the 6 essential DTC email flows with revenue-mix benchmarks, post-Apple-MPP engagement benchmarks (click rate as real signal), RFM segmentation, deliverability basics (SPF/DKIM/DMARC, Google/Yahoo 2024 requirements), subject + preheader rules, SMS compliance (TCPA quiet hours, 10DLC, STOP keywords) + essential SMS flows + campaign cadence, first-touch/linear/time-decay attribution models, Reddit's 7-layer compliance preflight, and the weekly competitor ad scan with hook extraction.",
       "dir": "merlin-social",
