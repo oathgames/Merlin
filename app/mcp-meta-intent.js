@@ -1162,6 +1162,12 @@ function buildMetaIntentTools({ tool, z, ctx, defineTool, runBinary, validateBud
   // be a lie the framework's idempotency cache then trusts (see the
   // REGRESSION GUARD in mcp-define-tool.js). Routed to the 'setup' tier so the
   // user confirms before ad-account state is added.
+  //
+  // Retention cap mirrors the engine (autocmo-core meta_audience.go,
+  // normalizeAudienceSpec): up to 720 days for the Purchase event (matched
+  // case-insensitively after trimming; the default event is Purchase), 180 for
+  // every other event. Meta's docs still say 180; a 720-day Purchase audience
+  // was verified live on 2026-12-01. Other events above 180 are untested.
   tools.push(defineTool({
     name: 'meta_create_custom_audience',
     description: 'Create one pixel-based WEBSITE custom audience on the Meta ad account from an event plus a retention window — e.g. a "Purchasers 30d" audience to EXCLUDE recent buyers from cold prospecting. Requires a pixel to be connected. NOT idempotent: calling twice creates two audiences with the same name, so check the existing list (meta_audit action:"list-audiences") first.',
@@ -1175,7 +1181,7 @@ function buildMetaIntentTools({ tool, z, ctx, defineTool, runBinary, validateBud
       brand: brandSchema.describe('Brand name'),
       audienceName: z.string().describe('Audience name as it will appear in Ads Manager (e.g. "Purchasers 30d")'),
       audienceEvent: z.string().optional().describe('Pixel event the audience is built from (e.g. Purchase, AddToCart, ViewContent). Default: Purchase.'),
-      audienceRetentionDays: z.number().optional().describe('Retention window in days, 1-180. Meta caps pixel/website custom audiences at 180 days, so a longer window (e.g. "Purchasers 365") is refused rather than sent. Default: 30.'),
+      audienceRetentionDays: z.number().optional().describe('Retention window in days. Purchase audiences allow 1-720 (e.g. "Purchasers 365" or "Purchasers 720"); every other event (AddToCart, ViewContent, PageView, ...) allows 1-180, and a longer window for those is refused rather than sent. Default: 30.'),
     },
     handler: async (args) => {
       const name = String(args.audienceName || '').trim();
@@ -1186,8 +1192,12 @@ function buildMetaIntentTools({ tool, z, ctx, defineTool, runBinary, validateBud
       const days = args.audienceRetentionDays === undefined || args.audienceRetentionDays === null
         ? 30
         : Number(args.audienceRetentionDays);
-      if (!Number.isFinite(days) || days < 1 || days > 180) {
-        return validationEnvelope(`audienceRetentionDays must be 1-180 (Meta's cap for pixel/website custom audiences); got ${JSON.stringify(args.audienceRetentionDays)}.`);
+      const event = String(args.audienceEvent || '').trim() || 'Purchase';
+      const isPurchase = event.toLowerCase() === 'purchase';
+      const maxDays = isPurchase ? 720 : 180;
+      if (!Number.isFinite(days) || days < 1 || days > maxDays) {
+        const extra = isPurchase ? '' : ' Windows above 180 days (up to 720) are supported only for the Purchase event.';
+        return validationEnvelope(`audienceRetentionDays must be 1-${maxDays} for ${event} audiences; got ${JSON.stringify(args.audienceRetentionDays)}.${extra}`);
       }
       return toEnvelope(await runBinary(ctx, 'meta-create-audience', Object.assign({}, args, { audienceRetentionDays: days })), {
         nextSuggested: ['meta_audit'],
@@ -1248,7 +1258,8 @@ function buildMetaIntentTools({ tool, z, ctx, defineTool, runBinary, validateBud
   // Two reasons this is its own tool rather than a flag:
   //   - Engagement audiences BACKFILL from activity that already happened, so
   //     one call can produce a usable pool instantly with no spend and no wait.
-  //   - They allow 365 days of retention; pixel audiences are capped at 180.
+  //   - They allow 365 days of retention; pixel audiences are capped at 180
+  //     (720 for the Purchase event only).
   //
   // Reach for this when a brand's warm audience is too small to retarget and
   // the cause is thin web traffic rather than broken tracking — a small or
@@ -1258,7 +1269,7 @@ function buildMetaIntentTools({ tool, z, ctx, defineTool, runBinary, validateBud
   // create, so a retry mints a second audience with the same name.
   tools.push(defineTool({
     name: 'meta_create_engagement_audience',
-    description: 'Create a Facebook Page or Instagram engagement custom audience — people who visited the profile, engaged with a post or ad, saved, messaged, or clicked the CTA. Unlike pixel audiences these BACKFILL from activity that already happened (so a new audience is populated immediately, with no spend) and allow up to 365 days of retention versus the pixel cap of 180. Use when a brand has too little web traffic to build a usable retargeting pool but does have an organic social following. NOT idempotent: calling twice creates two audiences with the same name, so check meta_audit action:"list-audiences" first.',
+    description: 'Create a Facebook Page or Instagram engagement custom audience — people who visited the profile, engaged with a post or ad, saved, messaged, or clicked the CTA. Unlike pixel audiences these BACKFILL from activity that already happened (so a new audience is populated immediately, with no spend) and allow up to 365 days of retention versus the pixel cap of 180 for non-purchase events (Purchase pixel audiences allow 720). Use when a brand has too little web traffic to build a usable retargeting pool but does have an organic social following. NOT idempotent: calling twice creates two audiences with the same name, so check meta_audit action:"list-audiences" first.',
     destructive: true,
     idempotent: false,
     costImpact: 'api',

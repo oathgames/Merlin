@@ -579,7 +579,7 @@ test('meta_edit_ad_link sends adId + adLink and refuses a relative URL', async (
   assert.equal(execFileCalls.length, 0, 'a relative URL must not reach the binary');
 });
 
-test('meta_create_custom_audience defaults retention to 30 and enforces Meta\'s 180-day cap', async () => {
+test('meta_create_custom_audience defaults retention to 30 and enforces 720 for Purchase, 180 otherwise', async () => {
   execFileCalls.length = 0;
   await tool('meta_create_custom_audience').handler({ brand: 'acme', audienceName: 'Purchasers 30d' });
   const cmd = lastCmd();
@@ -588,12 +588,39 @@ test('meta_create_custom_audience defaults retention to 30 and enforces Meta\'s 
   assert.equal(cmd.audienceRetentionDays, 30,
     'an omitted window must default to 30 — the engine treats 0 as out-of-range and fatals.');
 
+  // Purchase (explicit, lowercase, or defaulted) allows up to 720 days.
+  for (const audienceEvent of ['Purchase', ' purchase ', undefined]) {
+    execFileCalls.length = 0;
+    await tool('meta_create_custom_audience').handler({
+      brand: 'acme', audienceName: 'Purchasers 720', audienceEvent, audienceRetentionDays: 720,
+    });
+    assert.equal(execFileCalls.length, 1, `Purchase 720 must reach the binary (event ${JSON.stringify(audienceEvent)})`);
+    assert.equal(lastCmd().audienceRetentionDays, 720);
+  }
+
   execFileCalls.length = 0;
-  const res = await tool('meta_create_custom_audience').handler({
-    brand: 'acme', audienceName: 'Purchasers 365', audienceRetentionDays: 365,
+  let res = await tool('meta_create_custom_audience').handler({
+    brand: 'acme', audienceName: 'Purchasers 721', audienceEvent: 'Purchase', audienceRetentionDays: 721,
   });
-  assert.match(JSON.stringify(res).replace(/\\+"/g, '"'), /must be 1-180/);
-  assert.equal(execFileCalls.length, 0, 'an over-cap retention window must not reach the binary');
+  assert.match(JSON.stringify(res).replace(/\\+"/g, '"'), /must be 1-720 for Purchase/);
+  assert.equal(execFileCalls.length, 0, 'Purchase 721 must not reach the binary');
+
+  // Every other event keeps the 180-day cap.
+  execFileCalls.length = 0;
+  await tool('meta_create_custom_audience').handler({
+    brand: 'acme', audienceName: 'Cart 180', audienceEvent: 'AddToCart', audienceRetentionDays: 180,
+  });
+  assert.equal(execFileCalls.length, 1, 'AddToCart 180 must reach the binary');
+  assert.equal(lastCmd().audienceRetentionDays, 180);
+
+  execFileCalls.length = 0;
+  res = await tool('meta_create_custom_audience').handler({
+    brand: 'acme', audienceName: 'Cart 181', audienceEvent: 'AddToCart', audienceRetentionDays: 181,
+  });
+  const msg = JSON.stringify(res).replace(/\\+"/g, '"');
+  assert.match(msg, /must be 1-180 for AddToCart/);
+  assert.match(msg, /only for the Purchase event/);
+  assert.equal(execFileCalls.length, 0, 'an over-cap non-Purchase window must not reach the binary');
 });
 
 // Rule 23, half (a): a param can be declared in the schema and still never
