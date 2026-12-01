@@ -1,5 +1,5 @@
 {
-  "version": "1.42.0",
+  "version": "1.42.1",
   "updatable": [
     "CLAUDE.md",
     "README.txt",
@@ -132,10 +132,10 @@
     "_doc": "Runtime feature flags read at Electron startup. Do NOT rely on these for security-critical defaults — a stale version.json on an offline client stays at the shipped values. Security-critical changes must land as code pushes with a version bump.",
     "factBinding": true
   },
-  "notes": "Minor: Google Ads can now build a PAUSED AI Max for Search campaign, list remarketing audiences, and exclude existing customers from Search campaigns. Every new Meta prospecting ad set now excludes the brand's declared customer audiences automatically, and the retargeting audit reports prospecting ad sets missing those exclusions. Also ships the unpublished 1.41.0 work: read-only impact.com, ShipStation, Gorgias and Rakuten connectors, YouTube Shorts via Demand Gen, Google Ads budget edits, PMax brand exclusions, Klaviyo flow email edits, and clearer Meta rejection reasons.",
+  "notes": "Patch: Triple Whale reporting is far less likely to stall on the rate limiter. The limiter now admits a multi-call Triple Whale pull all at once or not at all, reports an accurate retry time, refunds calls that were never sent, and raises Merlin's own daily Triple Whale ceiling from 2,000 to 10,000 calls. Also ships the work merged since 1.42.0: Snapchat ad building and Dynamic Product Ads, Pinterest and X Ads connector support, ChatGPT (OpenAI) ads push and budget edits, Cin7 Omni export, Klaviyo bulk subscribe, Meta campaign creation, URL tag rebuilds, creative swaps and Instagram post ads, plus the unpublished 1.41.0 and 1.42.0 releases.",
   "whatsNew": [
-    "New: launch Google AI Max for Search campaigns (created paused) and keep existing customers out of them with audience exclusions.",
-    "Improved: new Meta prospecting ad sets always exclude your existing customers, and the audit flags live ones that do not.",
-    "New: read-only impact.com, ShipStation, Gorgias and Rakuten reporting, plus YouTube Shorts ads, budget edits and brand exclusions in Google Ads."
+    "Fixed: Triple Whale reports no longer stall on Merlin's own rate limiter, and the daily Triple Whale allowance is five times larger.",
+    "New: ChatGPT ads push and daily budget changes, plus Snapchat ad building and Dynamic Product Ads.",
+    "New: create Meta campaigns, rebuild URL tags, swap ad creatives and turn Instagram posts into ads, plus Cin7 Omni exports and Klaviyo bulk subscribe."
   ]
 }
