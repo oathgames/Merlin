@@ -4392,8 +4392,24 @@
         "destructive": false,
         "idempotent": true
       },
-      "description": "Read Meta ad performance at campaign, ad-set, AND ad granularity — spend, CTR, ROAS, CPC, purchases. One pull returns pre-aggregated campaign_summary + adset_summary rollups plus the raw ad-level array, so you can quote any tier without summing rows yourself. Use adset_summary for budget decisions (ad set is the meaningful-volume unit). For trend-shaped questions (\"daily ROAS this week\", \"how does today compare to the weekly average\") pass granularity:\"daily\" — the response then also carries daily_series, an account-level per-day array (date, spend, impressions, clicks, ctr, purchases, purchase_value, roas), so one call answers the trend without N pulls and manual diffs. Read-only; does not change campaigns.",
+      "description": "Read Meta ad performance at campaign, ad-set, AND ad granularity — spend, CTR, ROAS, CPC, purchases. One pull returns pre-aggregated campaign_summary + adset_summary rollups plus the raw ad-level array, so you can quote any tier without summing rows yourself. Use adset_summary for budget decisions (ad set is the meaningful-volume unit). For trend-shaped questions (\"daily ROAS this week\", \"how does today compare to the weekly average\") pass granularity:\"daily\" — the response then also carries daily_series, an account-level per-day array (date, spend, impressions, clicks, ctr, purchases, purchase_value, roas), so one call answers the trend without N pulls and manual diffs. Ad rows also carry website-only website_purchases / website_purchase_value / website_roas (pixel + CAPI, no app or offline purchases) beside omni; absent = no pixel row. Read-only; does not change campaigns.",
       "input": {
+        "attributionWindows": {
+          "description": "Explicit Meta attribution windows for the ad-level rows, e.g. [\"7d_click\",\"1d_view\"] for 7-day click / 1-day view. Each row is the sum of the named windows, applied to omni AND website metrics alike. At most one click window and one view window. Omit for the Meta default attribution (ad set settings).",
+          "items": {
+            "enum": [
+              "1d_click",
+              "7d_click",
+              "28d_click",
+              "1d_view",
+              "7d_view",
+              "28d_view",
+              "1d_ev"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
         "batchCount": {
           "description": "Days of data (-1=today, 7=last week, 30=last month). Ignored when startDate + endDate are set.",
           "maximum": 9007199254740991,
@@ -4421,6 +4437,10 @@
         "idempotencyKey": {
           "description": "Caller-supplied key for retry safety. Same key + same inputs = same result (24h cache). Strongly recommended for any auto-mode retry loop.",
           "type": "string"
+        },
+        "includeCreative": {
+          "description": "Also return per-ad creative identity and age: ad_created_time, creative_id, video_id / image_hash, creative_asset_key (shared by every ad running the same video, image or post), creative_asset_created_time (upload time), creative_first_ad_time (earliest ad in the account running that asset, so an old creative re-used in a new ad reads as old) and thumbnail_url. Use for \"newest creatives\" questions. Costs one extra account ads read.",
+          "type": "boolean"
         },
         "limit": {
           "description": "Max results (e.g. 5 for top 5)",
@@ -7311,8 +7331,8 @@
       "owner": "ryan"
     },
     {
-      "bodyBytes": 46482,
-      "bodySha256": "61d176cda8ae8f6291c3a87fa0cc1a524c27dfc6d716a26755569c867c858730",
+      "bodyBytes": 46889,
+      "bodySha256": "cd4729956789fd397578269f9394cfbd85530c3cf24ce0912e3011d0bccc940a",
       "bytes_justification": "~30KB — this skill is the strategic core of Merlin's paid media brain. It covers seven ad platforms (Meta/TikTok/Google/Amazon/Reddit/LinkedIn/Etsy) plus margin-derived target ROAS, a statistical Promotion Gate, fatigue/frequency rules, CBO vs ABO scale logic, Decision Fact emission contract (kill/scale chain into merlin-daily), and platform-specific playbooks (Google brand-vs-non-brand, TikTok Spark Ads, etc.). Splitting by platform would duplicate the shared triage/Promotion Gate/margin/decision-fact sections and hide cross-platform reasoning (e.g. moving a Meta winner into TikTok Spark). Kept inside the Tier C 50KB budget.",
       "description": "Use when the user wants to push, publish, pause, kill, scale, duplicate, activate, lookalike, retarget, or set up paid ads on Meta, TikTok, Google Ads, Amazon, Reddit, LinkedIn, Pinterest, or Etsy. Also covers ad performance decisions (margin-derived target ROAS, Promotion Gate with Mann-Whitney U, kill thresholds, CBO vs ABO scale rules, frequency-based fatigue detection), budget caps, the daily Meta autonomous loop (merlin-daily → merlin-optimize → merlin-digest), ad intelligence rules (70/15/10 split, hook archetypes, format diversity, learning phase gate, attribution windows), and platform-specific playbooks (Meta ASC/CBO, TikTok Spark Ads, Google Ads brand/non-brand split + PMax hygiene).",
       "dir": "merlin-ads",

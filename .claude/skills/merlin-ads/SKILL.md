@@ -24,6 +24,7 @@ bytes_justification: ~30KB — this skill is the strategic core of Merlin's paid
 - **Landing-page grade gate.** `meta-budget` and `meta-duplicate` run `enforceLandingGrade` before changing spend. If `landing-audit` has cached a score below 80 (grade C or worse) for the destination URL, the call is refused. Unaudited URLs pass silently — the gate only blocks KNOWN-bad pages. Override with `force=true`. Run `landing-audit` first to unblock properly — see `merlin-analytics` for the rubric.
 - **`force=true` override.** Every safety gate (monthly cap, landing grade) accepts `force: true` on the command to bypass. The override is logged as a `warn` activity entry so the decision is auditable. Prefer fixing the underlying issue (lower budget, improve landing page) over forcing.
 - **Attribution window must be stated.** Meta ROAS defaults to 7-day click + 1-day view. Always report the window alongside the number. For cross-platform truth, use MER (see `merlin-analytics`) — platform ROAS over-credits post-iOS 14.5.
+- **Website vs omni ROAS.** `roas` / `purchases` are omni (website + app + on-Meta shop + offline). Each ad row also carries `website_roas` / `website_purchases` / `website_purchase_value` (pixel + CAPI only). Use website when a brand's app purchases are untracked; pin the window with `attributionWindows: ["7d_click","1d_view"]`. A missing website field means no pixel purchase row, not a measured value.
 
 ## Target ROAS is margin-derived, not hardcoded
 
