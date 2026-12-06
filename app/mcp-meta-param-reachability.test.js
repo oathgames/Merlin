@@ -156,7 +156,11 @@ const byName = (n) => {
 // dailyBudget (2026-10-08): meta_ads always declared it, but meta_launch_test_batch
 // did not, so a NEW shared ad set created through the intent tool silently fell
 // back to the engine's $5 default (live Forever 21 push needed $50).
-const BULK_PUSH_COMMAND_KEYS = ['createCampaignIfMissing', 'sharedAdSet', 'adSetName', 'adDescription', 'ctaType', 'targetAdSetId', 'publishPageId', 'publishInstagramId', 'dailyBudget'];
+// appId / appStoreUrl (2026-12-06): app install pushes (autocmo-core
+// meta_app_promotion.go). Without them zod strips the app fields and the push
+// silently ships as a web ad; spellings pinned by
+// TestMetaBulkPushWireTagsMatchMCPSchema in autocmo-core.
+const BULK_PUSH_COMMAND_KEYS = ['createCampaignIfMissing', 'sharedAdSet', 'adSetName', 'adDescription', 'ctaType', 'targetAdSetId', 'publishPageId', 'publishInstagramId', 'dailyBudget', 'appId', 'appStoreUrl'];
 // videoId / reuseAdId (2026-09-29): read by runMetaBulkPush for months (pre-
 // uploaded video, winner-creative reuse) and declared on neither surface.
 // Section 4 below now derives this contract from the Go struct itself.
@@ -399,6 +403,37 @@ test('the description copy slot reaches the engine at both levels', async () => 
   // That substitution is exactly the bug; the engine owns the fallback.
   assert.notEqual(cmd.ads[1].description, 'NORTHWIND Cedar');
 });
+
+// App install push, end to end through BOTH bulk surfaces' handlers. The
+// payload is the literal one in autocmo-core
+// meta_mcp_wire_contract_test.go:TestMetaAppInstallCommandUnmarshalsMCPPayload,
+// so the JS and Go halves assert the same wire shape.
+const APP_INSTALL_PAYLOAD = Object.freeze({
+  brand: 'ripit',
+  campaignName: 'AppInstall_iOS_ABO',
+  createCampaignIfMissing: true,
+  sharedAdSet: true,
+  adSetName: '12062026_Batch_AppInstall_IGVideo',
+  dailyBudget: 50,
+  appId: '1234567890123',
+  appStoreUrl: 'https://apps.apple.com/app/id6811113499',
+  ads: [{ instagramMediaId: '17900000000000077', instagramMediaType: 'video', name: '12062026_App_Hook_Video' }],
+});
+
+for (const [toolName, extra] of [['meta_ads', { action: 'bulk-push' }], ['meta_launch_test_batch', {}]]) {
+  test(`${toolName} carries appId and appStoreUrl into the meta-bulk-push --cmd`, async () => {
+    execFileCalls.length = 0;
+    await byName(toolName).handler({ ...JSON.parse(JSON.stringify(APP_INSTALL_PAYLOAD)), ...extra });
+    assert.ok(execFileCalls.length > 0, `${toolName} must spawn the binary for an app install push`);
+    const cmd = lastCmd();
+    assert.equal(cmd.action, 'meta-bulk-push');
+    assert.equal(cmd.appId, '1234567890123', 'appId must reach Command.AppID or the push ships as a web ad');
+    assert.equal(cmd.appStoreUrl, 'https://apps.apple.com/app/id6811113499', 'appStoreUrl must reach Command.AppStoreURL');
+    assert.equal(cmd.sharedAdSet, true);
+    assert.equal(cmd.adSetName, '12062026_Batch_AppInstall_IGVideo');
+    assert.equal(cmd.ads[0].instagramMediaId, '17900000000000077');
+  });
+}
 
 test('meta_launch_test_ad carries adDescription to the single-push path', async () => {
   execFileCalls.length = 0;

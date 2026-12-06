@@ -56,6 +56,22 @@ const INSTAGRAM_MEDIA_TYPE_DESC = 'Type of the existing Instagram post: image, v
   + 'Pass "video" for a Reel or video post so the ad is built with the video creative settings on the first try. '
   + 'Optional: when omitted and Meta reports the post is a video, the engine retries once with the video settings.';
 
+// App install pushes (2026-12-06, autocmo-core meta_app_promotion.go). Read by
+// Command.AppID / Command.AppStoreURL; the spellings appId / appStoreUrl are
+// pinned by TestMetaBulkPushWireTagsMatchMCPSchema in autocmo-core. Shared by
+// meta_launch_test_batch here and meta_ads in mcp-tools.js. No new gating: an
+// app push is an ordinary meta-bulk-push and takes the same spend card.
+// Host pin only; the engine (autocmo-core meta_app_promotion.go) does the exact shape check,
+// port / credential / fragment refusal and the store id match.
+const APP_STORE_URL_RE = /^https:\/\/(apps\.apple\.com|play\.google\.com)\//;
+const APP_STORE_URL_MSG = 'appStoreUrl must be an https://apps.apple.com/ or https://play.google.com/ store link';
+const BULK_PUSH_APP_ID_DESC = 'Run an APP INSTALL push for this Meta app id. Find it with meta_audit list-apps (only apps listed there can be advertised from this ad account). '
+  + 'Requires appStoreUrl (both or neither), sharedAdSet:true and an explicit adSetName. Creates an app install campaign (OUTCOME_APP_PROMOTION, PAUSED) with an APP_INSTALLS ad set, or reuses an existing one of that kind for the same app. '
+  + 'Only existing Instagram post ads (ads[].instagramPostUrl / instagramMediaId) are supported, all in one shared ad set. ctaType must be omitted or INSTALL_MOBILE_APP.';
+const BULK_PUSH_APP_STORE_URL_DESC = 'Required with appId: the app\'s store link, exactly https://apps.apple.com/.../id<digits> or https://play.google.com/store/apps/details?id=<package> (no other host). '
+  + 'Must match the store listing registered for the app (see meta_audit list-apps). A vanity redirect such as brand.com/app is refused, and so is a store link on a traffic campaign. '
+  + 'adLink / ads[].link must be omitted or equal this URL.';
+
 // REGRESSION GUARD (2026-10-05, google-budget-force, Hard-Won Rules 23 + 25):
 // the engine's spend-anomaly guard (checkSpendAnomaly in
 // autocmo-core/spend_pause.go) refuses a large single-action budget jump and
@@ -405,6 +421,8 @@ function buildMetaIntentTools({ tool, z, ctx, defineTool, runBinary, validateBud
         + 'Overrides the brand-wide defaultCTA for this one call only, so a batch can pin its own verb without retargeting every future push. '
         + 'Case-insensitive. An unrecognized verb is refused with the valid list rather than sent to Meta, which returns an opaque 400 for a bad verb.'),
       languages: z.array(z.string()).optional().describe('ISO 639-1 codes for multi-language variants (e.g. ["es","fr","de"])'),
+      appId: z.string().regex(META_NUMERIC_ID, 'appId must be a numeric Meta app id').optional().describe(BULK_PUSH_APP_ID_DESC),
+      appStoreUrl: z.string().regex(APP_STORE_URL_RE, APP_STORE_URL_MSG).optional().describe(BULK_PUSH_APP_STORE_URL_DESC),
       force: z.boolean().optional().describe(SPEND_GUARD_FORCE_DESC),
     },
     handler: async (args) => {
@@ -1604,4 +1622,4 @@ function buildMetaIntentTools({ tool, z, ctx, defineTool, runBinary, validateBud
   return tools;
 }
 
-module.exports = { buildMetaIntentTools, META_NUMERIC_ID, BULK_AD_VIDEO_ID_DESC, BULK_AD_REUSE_AD_ID_DESC, SPEND_GUARD_FORCE_DESC, IG_MEDIA_ID_MSG, INSTAGRAM_MEDIA_TYPES, INSTAGRAM_MEDIA_TYPE_DESC };
+module.exports = { buildMetaIntentTools, META_NUMERIC_ID, BULK_AD_VIDEO_ID_DESC, BULK_AD_REUSE_AD_ID_DESC, SPEND_GUARD_FORCE_DESC, IG_MEDIA_ID_MSG, INSTAGRAM_MEDIA_TYPES, INSTAGRAM_MEDIA_TYPE_DESC, BULK_PUSH_APP_ID_DESC, BULK_PUSH_APP_STORE_URL_DESC, APP_STORE_URL_RE, APP_STORE_URL_MSG };
