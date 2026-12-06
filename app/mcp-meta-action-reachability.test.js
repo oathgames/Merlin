@@ -321,6 +321,8 @@ test('the account-inventory reads are reachable through meta_audit', () => {
     'video-frames':      'meta-video-frames',
     // Read-only Instagram post check before an existing-post ad (2026-09-24).
     'resolve-instagram-post': 'meta-resolve-instagram-post',
+    // Advertisable apps for an app install push (2026-12-06, meta_list_apps.go).
+    'list-apps':         'meta-list-apps',
   };
   for (const [action, engine] of Object.entries(expected)) {
     assert.ok(META_AUDIT_ENUM.includes(action),
@@ -759,6 +761,30 @@ test('meta_audit inspect-campaign routes campaignId to meta-inspect-campaign', a
   const cmd = lastCmd();
   assert.equal(cmd.action, 'meta-inspect-campaign');
   assert.equal(cmd.campaignId, '120253990199090580');
+});
+
+test('meta_audit list-apps routes to meta-list-apps with only the brand', async () => {
+  execFileCalls.length = 0;
+  await tool('meta_audit').handler({ brand: 'ripit', action: 'list-apps' });
+  const cmd = lastCmd();
+  assert.equal(cmd.action, 'meta-list-apps', 'list-apps must reach the engine as meta-list-apps');
+  assert.equal(cmd.brand, 'ripit');
+});
+
+test('meta_audit list-apps is a read and a bulk-push app install still cards', () => {
+  // list-apps adds no card; an app install push gets no bypass. It is an
+  // ordinary bulk-push, so both bulk surfaces must still land in SPEND_ACTIONS.
+  const policy = require('./mcp-approval-policy');
+  const read = policy.resolveMerlinAction('mcp__merlin__meta_audit', { action: 'list-apps', brand: 'ripit' }).effectiveAction;
+  assert.ok(!policy.SPEND_ACTIONS.has(read) && !policy.CARDED_DESTRUCTIVE_ACTIONS.has(read),
+    `meta_audit list-apps resolved to "${read}", which cards; it is a GET-only read`);
+  const app = { appId: '1234567890123', appStoreUrl: 'https://apps.apple.com/app/id6811113499', sharedAdSet: true, adSetName: 'S', ads: [{ instagramMediaId: '1', name: 'n' }] };
+  const legacy = policy.resolveMerlinAction('mcp__merlin__meta_ads', { action: 'bulk-push', ...app }).effectiveAction;
+  const intent = policy.resolveMerlinAction('mcp__merlin__meta_launch_test_batch', app).effectiveAction;
+  for (const a of [legacy, intent]) {
+    assert.ok(policy.SPEND_ACTIONS.has(a), `an app install push resolved to "${a}", which is not carded as spend`);
+    assert.notEqual(a, 'push', 'an app install push must never be in-cap auto-approvable');
+  }
 });
 
 test('meta_ads bulk-push carries the partner identity through to --cmd', async () => {
