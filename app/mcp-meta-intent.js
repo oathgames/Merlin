@@ -194,7 +194,7 @@ function buildMetaIntentTools({ tool, z, ctx, defineTool, runBinary, validateBud
   // ── meta_review_performance ───────────────────────────────────────
   tools.push(defineTool({
     name: 'meta_review_performance',
-    description: 'Read Meta ad performance at campaign, ad-set, AND ad granularity — spend, CTR, ROAS, CPC, purchases. One pull returns pre-aggregated campaign_summary + adset_summary rollups plus the raw ad-level array, so you can quote any tier without summing rows yourself. Use adset_summary for budget decisions (ad set is the meaningful-volume unit). For trend-shaped questions ("daily ROAS this week", "how does today compare to the weekly average") pass granularity:"daily" — the response then also carries daily_series, an account-level per-day array (date, spend, impressions, clicks, ctr, purchases, purchase_value, roas), so one call answers the trend without N pulls and manual diffs. Read-only; does not change campaigns.',
+    description: 'Read Meta ad performance at campaign, ad-set, AND ad granularity — spend, CTR, ROAS, CPC, purchases. One pull returns pre-aggregated campaign_summary + adset_summary rollups plus the raw ad-level array, so you can quote any tier without summing rows yourself. Use adset_summary for budget decisions (ad set is the meaningful-volume unit). For trend-shaped questions ("daily ROAS this week", "how does today compare to the weekly average") pass granularity:"daily" — the response then also carries daily_series, an account-level per-day array (date, spend, impressions, clicks, ctr, purchases, purchase_value, roas), so one call answers the trend without N pulls and manual diffs. Ad rows also carry website-only website_purchases / website_purchase_value / website_roas (pixel + CAPI, no app or offline purchases) beside omni; absent = no pixel row. Read-only; does not change campaigns.',
     destructive: false,
     idempotent: true,
     costImpact: 'api',
@@ -215,6 +215,9 @@ function buildMetaIntentTools({ tool, z, ctx, defineTool, runBinary, validateBud
       sortBy: z.string().optional().describe('Sort by: spend, roas, ctr, clicks, impressions, cpc, purchases'),
       sortOrder: z.enum(['asc', 'desc']).optional().describe('Sort order (default: desc)'),
       limit: z.number().optional().describe('Max results (e.g. 5 for top 5)'),
+      // Keys equal the Go json tags on Command (autocmo-core/main.go), Rule 23.
+      attributionWindows: z.array(z.enum(['1d_click', '7d_click', '28d_click', '1d_view', '7d_view', '28d_view', '1d_ev'])).optional().describe('Explicit Meta attribution windows for the ad-level rows, e.g. ["7d_click","1d_view"] for 7-day click / 1-day view. Each row is the sum of the named windows, applied to omni AND website metrics alike. At most one click window and one view window. Omit for the Meta default attribution (ad set settings).'),
+      includeCreative: z.boolean().optional().describe('Also return per-ad creative identity and age: ad_created_time, creative_id, video_id / image_hash, creative_asset_key (shared by every ad running the same video, image or post), creative_asset_created_time (upload time), creative_first_ad_time (earliest ad in the account running that asset, so an old creative re-used in a new ad reads as old) and thumbnail_url. Use for "newest creatives" questions. Costs one extra account ads read.'),
     },
     handler: async (args) => {
       // Half a window is never a window. The engine refuses it too; refusing
