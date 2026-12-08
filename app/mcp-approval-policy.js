@@ -40,6 +40,9 @@ const READ_ONLY_ACTIONS = Object.freeze(new Set([
   // the handler strips approved / force anyway. Mailchimp's 'audiences' is
   // also a read, so the global name is safe.
   'audiences',
+  // google_ads 'keywords-list' (engine google-ads-keywords-list) is GAQL reads
+  // only; the handler strips approved / force so it can never carry a write.
+  'keywords-list',
   // Google Tag Manager reads. 'discover' and 'audit' are already here
   // from other connectors; 'list-versions' only shows which container
   // version is live and the change history, which mutates nothing.
@@ -124,6 +127,18 @@ const SPEND_ACTIONS = Object.freeze(new Set([
   // the copy that will serve, so it always cards. Not 'push', so it is never
   // eligible for the in-cap auto-approve.
   'search-create',
+  // Google Ads keyword management (2026-12-08, google-keywords). Each can
+  // start spend at once with no budget number to check against a cap:
+  //   'keywords-add'   new keywords in a live ad group match new searches.
+  //   'adgroup-create' an ENABLED ad group with copied ads in an ENABLED
+  //                    campaign is live the moment it exists.
+  //   'keyword-status' with status ENABLED restarts paused keywords.
+  //                    resolveMerlinAction routes ONLY an exact status
+  //                    'PAUSED' to the non-spend 'keyword-pause' (still
+  //                    carded); every other value lands here.
+  // Never 'push', so never in-cap auto-approved: the card shows every time.
+  // The engine also refuses each write without approved:true.
+  'keywords-add', 'adgroup-create', 'keyword-status',
   // TikTok GMV Max ROI target (2026-10-05). Lowering a ROI target unlocks
   // spend, so it is SPEND-class. Not 'push', so it is never eligible for the
   // in-cap auto-approve: the card shows every time.
@@ -177,6 +192,15 @@ const CARDED_DESTRUCTIVE_ACTIONS = Object.freeze(new Set([
   // changes who live campaigns reach, so a human looks first. The engine
   // refuses it without approved:true (requireApproval).
   'exclude-audience',
+  // google_ads keyword-status with status exactly 'PAUSED' (synthetic action
+  // from resolveMerlinAction). Pausing moves no dollars, but it stops live
+  // keywords from serving, so a human looks first.
+  'keyword-pause',
+  // google_ads Performance Max search themes. Adds signals to live asset
+  // groups, which changes what live PMax campaigns serve on. No new budget,
+  // but carded; the engine refuses it without approved:true and applies the
+  // master spend pause like keywords-add.
+  'pmax-search-themes',
   // Google Tag Manager writes. These do not move ad dollars, so they are
   // costImpact 'api' and would otherwise land on the catch-all
   // auto-approve at step 4 — the same fallthrough that let Mailchimp
@@ -596,6 +620,14 @@ function resolveMerlinAction(toolName, input) {
   // a dry run unless dryRun is literally false (the engine applies the same
   // rule), so only that exact value routes to the carded 'subscribe-bulk'.
   // Anything else is the read-only plan and auto-approves as 'dry-run'.
+  // REGRESSION GUARD (2026-12-08, google-keywords): keyword-status both pauses
+  // and enables. Only a status of exactly 'PAUSED' (the schema enum value)
+  // routes to the non-spend carded 'keyword-pause'; anything else, including
+  // ENABLED, a missing status or another spelling, stays the SPEND-class
+  // 'keyword-status'. Over-carding is the only allowed disagreement.
+  if (toolName === 'mcp__merlin__google_ads' && rawAction === 'keyword-status') {
+    return { effectiveAction: (input && input.status === 'PAUSED') ? 'keyword-pause' : 'keyword-status', label: null };
+  }
   if (toolName === 'mcp__merlin__klaviyo' && rawAction === 'subscribe-bulk') {
     return { effectiveAction: dryRunFalseUnderAnyReading(input) ? 'subscribe-bulk' : 'dry-run', label: null };
   }

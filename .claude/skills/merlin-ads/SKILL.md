@@ -292,6 +292,11 @@ Every action is a GET; nothing is created, changed, or spent. Pass `brand`; the 
 | `demandgen-push` | YouTube Shorts video ads. `campaignName`, `adSetName`, `dailyBudget`, `businessName`, `logoPath` (square), `ads[]` of `{name, youtubeVideoId OR videoPath, headline, body, link}`. Existing Shorts: pass `youtubeVideoId` (no upload). Meta winners: pass the mp4 `videoPath` (uploads unlisted, background job, poll `jobs_poll`). Campaign created PAUSED; re-runs skip existing ad names. |
 | `activate` | `campaignId` (approval card; turns a PAUSED campaign on) |
 | `video-insights` | `brand`, `batchCount` = days (per-ad Demand Gen video performance) |
+| `keywords-list` | `campaignId`, optional `adGroupId`, `days` (read only: keywords, quality score, metrics, ad groups) |
+| `adgroup-create` | `campaignId`, `adGroupName`, `cpcBidMicros` (manual CPC), optional `copyAdsFromAdGroupId` + `finalUrl`. Preview first; approval card. Can spend at once in a live campaign. |
+| `keywords-add` | `adGroupId`, `keywords` (strings or `{text, matchType, finalUrl}`), `matchType`, `finalUrl`. Preview first; approval card. |
+| `keyword-status` | `adGroupId`, `criterionIds` or `keywords`, `status` PAUSED or ENABLED (never removes). Approval card. |
+| `pmax-search-themes` | `campaignId` alone lists; add `themes` to `assetGroupId` or `allAssetGroups`. Approval card. |
 
 **Connect:** `platform_login({platform: "google", brand})` — OAuth, token + customer ID saved automatically.
 
