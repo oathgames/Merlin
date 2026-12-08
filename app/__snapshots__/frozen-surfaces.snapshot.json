@@ -2988,7 +2988,7 @@
           "type": "string"
         },
         "ads": {
-          "description": "Array of ads for bulk-push (up to 50). An ad with instagramPostUrl (a post or Reel link, or bare shortcode) or instagramMediaId (numeric Graph media id) runs that EXISTING organic Instagram post as the ad, keeping its likes and comments; it needs an explicit name, sharedAdSet:true and targetAdSetId or adSetName, and carries no imagePath/videoPath/postId. Each ad accepts an optional `name`, the explicit ad name shown in Ads Manager. Omit it and the ad gets an auto-generated name, which makes a batch that reuses several distinct posts impossible to tell apart in reporting. `description` is the third Meta copy slot (under the headline) and is separate copy from `headline`: an offer or spec line. It falls back to the batch-wide adDescription, then to each creative shape's historical default.",
+          "description": "Array of ads for bulk-push (up to 50). Per-ad partnerPageId / partnerInstagramUserId / partnerAdFormat apply only to an existing Instagram post ad and override the push-level partner for that ad. An ad with instagramPostUrl (a post or Reel link, or bare shortcode) or instagramMediaId (numeric Graph media id) runs that EXISTING organic Instagram post as the ad, keeping its likes and comments; it needs an explicit name, sharedAdSet:true and targetAdSetId or adSetName, and carries no imagePath/videoPath/postId. Each ad accepts an optional `name`, the explicit ad name shown in Ads Manager. Omit it and the ad gets an auto-generated name, which makes a batch that reuses several distinct posts impossible to tell apart in reporting. `description` is the third Meta copy slot (under the headline) and is separate copy from `headline`: an offer or spec line. It falls back to the batch-wide adDescription, then to each creative shape's historical default.",
           "items": {
             "properties": {
               "body": {
@@ -3029,6 +3029,22 @@
                 "type": "string"
               },
               "name": {
+                "type": "string"
+              },
+              "partnerAdFormat": {
+                "description": "Per-ad partner, existing Instagram post ads only (instagramPostUrl / instagramMediaId): overrides the push-level partner for this ad; refused on any other ad. Partnership ad: branded_content.ad_format. 1 = show creator and brand, 2 = show only the primary identity (the creator on uploaded media, the brand on its own Instagram post), 3 = let Meta choose (default). Only with partnerPageId / partnerInstagramUserId.",
+                "maximum": 9007199254740991,
+                "minimum": -9007199254740991,
+                "type": "integer"
+              },
+              "partnerInstagramUserId": {
+                "description": "Per-ad partner, existing Instagram post ads only (instagramPostUrl / instagramMediaId): overrides the push-level partner for this ad; refused on any other ad. Partnership ad: numeric Instagram user id of the CREATOR partner, never the brand's own account. May be passed alone (Instagram-only creator) or with partnerPageId. Where it applies: on bulk-push uploaded images or video the creator is the primary identity and the brand page / Instagram are the sponsor. On an existing Instagram post (instagramPostUrl / instagramMediaId, push or bulk-push) the brand stays the identity and the creator is named as the partner. Refused with a Facebook postId or reuseAdId, and single push refuses partner fields outside the Instagram post path. The creator must have approved the brand's partnership ad permission. The engine reads the creative back and creates no ad if Meta did not store the partnership.",
+                "pattern": "^\\d+$",
+                "type": "string"
+              },
+              "partnerPageId": {
+                "description": "Per-ad partner, existing Instagram post ads only (instagramPostUrl / instagramMediaId): overrides the push-level partner for this ad; refused on any other ad. Partnership ad (Meta's Paid partnership label): numeric Facebook Page id of the CREATOR partner, never the brand's own page. Optional when partnerInstagramUserId is given; a creator with no Page is delivered on Instagram only. Where it applies: on bulk-push uploaded images or video the creator is the primary identity and the brand page / Instagram are the sponsor. On an existing Instagram post (instagramPostUrl / instagramMediaId, push or bulk-push) the brand stays the identity and the creator is named as the partner. Refused with a Facebook postId or reuseAdId, and single push refuses partner fields outside the Instagram post path. The creator must have approved the brand's partnership ad permission. The engine reads the creative back and creates no ad if Meta did not store the partnership.",
+                "pattern": "^\\d+$",
                 "type": "string"
               },
               "portraitImagePath": {
@@ -3168,12 +3184,18 @@
           "description": "Max results to return (e.g. 5 for top 5)",
           "type": "number"
         },
+        "partnerAdFormat": {
+          "description": "Partnership ad: branded_content.ad_format. 1 = show creator and brand, 2 = show only the primary identity (the creator on uploaded media, the brand on its own Instagram post), 3 = let Meta choose (default). Only with partnerPageId / partnerInstagramUserId.",
+          "maximum": 9007199254740991,
+          "minimum": -9007199254740991,
+          "type": "integer"
+        },
         "partnerInstagramUserId": {
-          "description": "Instagram user id to publish from alongside partnerPageId (allowlisted / partnership ads). Numeric. Requires partnerPageId, because an Instagram-only override would publish from the BRAND page on Facebook placements and the creator on Instagram; the engine refuses that split identity.",
+          "description": "Partnership ad: numeric Instagram user id of the CREATOR partner, never the brand's own account. May be passed alone (Instagram-only creator) or with partnerPageId. Where it applies: on bulk-push uploaded images or video the creator is the primary identity and the brand page / Instagram are the sponsor. On an existing Instagram post (instagramPostUrl / instagramMediaId, push or bulk-push) the brand stays the identity and the creator is named as the partner. Refused with a Facebook postId or reuseAdId, and single push refuses partner fields outside the Instagram post path. The creator must have approved the brand's partnership ad permission. The engine reads the creative back and creates no ad if Meta did not store the partnership.",
           "type": "string"
         },
         "partnerPageId": {
-          "description": "Publish this push from a CREATOR page instead of the brand page (allowlisted / partnership ads). Numeric Meta page id. The ad account must already hold posting permission on that page, granted by the creator. Verified live: the RIPIT partnership ad set publishes from page 117203078065824 while brand ads use 902808256258024. NOTE: the resulting ad is served from the creator handle but carries no Paid-partnership label, so confirm the creator agreement covers it.",
+          "description": "Partnership ad (Meta's Paid partnership label): numeric Facebook Page id of the CREATOR partner, never the brand's own page. Optional when partnerInstagramUserId is given; a creator with no Page is delivered on Instagram only. Where it applies: on bulk-push uploaded images or video the creator is the primary identity and the brand page / Instagram are the sponsor. On an existing Instagram post (instagramPostUrl / instagramMediaId, push or bulk-push) the brand stays the identity and the creator is named as the partner. Refused with a Facebook postId or reuseAdId, and single push refuses partner fields outside the Instagram post path. The creator must have approved the brand's partnership ad permission. The engine reads the creative back and creates no ad if Meta did not store the partnership.",
           "type": "string"
         },
         "postId": {
@@ -4048,6 +4070,22 @@
           "description": "Run an EXISTING organic Instagram post or Reel as the ad, keeping its likes and comments. A post or reel link (instagram.com/p/<code>, /reel/<code>, /tv/<code>) or a bare shortcode, resolved against the brand Instagram account. Refused if another account owns the post, it is a Story, or Meta reports it ineligible to boost. Requires adName plus targetAdSetId or adSetName. Verify first with meta_audit resolve-instagram-post.",
           "type": "string"
         },
+        "partnerAdFormat": {
+          "description": "Instagram post ads only. Partnership ad: branded_content.ad_format. 1 = show creator and brand, 2 = show only the primary identity (the creator on uploaded media, the brand on its own Instagram post), 3 = let Meta choose (default). Only with partnerPageId / partnerInstagramUserId.",
+          "maximum": 9007199254740991,
+          "minimum": -9007199254740991,
+          "type": "integer"
+        },
+        "partnerInstagramUserId": {
+          "description": "Instagram post ads only. Partnership ad: numeric Instagram user id of the CREATOR partner, never the brand's own account. May be passed alone (Instagram-only creator) or with partnerPageId. Where it applies: on bulk-push uploaded images or video the creator is the primary identity and the brand page / Instagram are the sponsor. On an existing Instagram post (instagramPostUrl / instagramMediaId, push or bulk-push) the brand stays the identity and the creator is named as the partner. Refused with a Facebook postId or reuseAdId, and single push refuses partner fields outside the Instagram post path. The creator must have approved the brand's partnership ad permission. The engine reads the creative back and creates no ad if Meta did not store the partnership.",
+          "pattern": "^\\d+$",
+          "type": "string"
+        },
+        "partnerPageId": {
+          "description": "Instagram post ads only. Partnership ad (Meta's Paid partnership label): numeric Facebook Page id of the CREATOR partner, never the brand's own page. Optional when partnerInstagramUserId is given; a creator with no Page is delivered on Instagram only. Where it applies: on bulk-push uploaded images or video the creator is the primary identity and the brand page / Instagram are the sponsor. On an existing Instagram post (instagramPostUrl / instagramMediaId, push or bulk-push) the brand stays the identity and the creator is named as the partner. Refused with a Facebook postId or reuseAdId, and single push refuses partner fields outside the Instagram post path. The creator must have approved the brand's partnership ad permission. The engine reads the creative back and creates no ad if Meta did not store the partnership.",
+          "pattern": "^\\d+$",
+          "type": "string"
+        },
         "postId": {
           "description": "Existing Meta post ID to reuse as creative (preserves social proof)",
           "type": "string"
@@ -4131,6 +4169,22 @@
                 "type": "string"
               },
               "name": {
+                "type": "string"
+              },
+              "partnerAdFormat": {
+                "description": "Per-ad partner, existing Instagram post ads only (instagramPostUrl / instagramMediaId): overrides the push-level partner for this ad; refused on any other ad. Partnership ad: branded_content.ad_format. 1 = show creator and brand, 2 = show only the primary identity (the creator on uploaded media, the brand on its own Instagram post), 3 = let Meta choose (default). Only with partnerPageId / partnerInstagramUserId.",
+                "maximum": 9007199254740991,
+                "minimum": -9007199254740991,
+                "type": "integer"
+              },
+              "partnerInstagramUserId": {
+                "description": "Per-ad partner, existing Instagram post ads only (instagramPostUrl / instagramMediaId): overrides the push-level partner for this ad; refused on any other ad. Partnership ad: numeric Instagram user id of the CREATOR partner, never the brand's own account. May be passed alone (Instagram-only creator) or with partnerPageId. Where it applies: on bulk-push uploaded images or video the creator is the primary identity and the brand page / Instagram are the sponsor. On an existing Instagram post (instagramPostUrl / instagramMediaId, push or bulk-push) the brand stays the identity and the creator is named as the partner. Refused with a Facebook postId or reuseAdId, and single push refuses partner fields outside the Instagram post path. The creator must have approved the brand's partnership ad permission. The engine reads the creative back and creates no ad if Meta did not store the partnership.",
+                "pattern": "^\\d+$",
+                "type": "string"
+              },
+              "partnerPageId": {
+                "description": "Per-ad partner, existing Instagram post ads only (instagramPostUrl / instagramMediaId): overrides the push-level partner for this ad; refused on any other ad. Partnership ad (Meta's Paid partnership label): numeric Facebook Page id of the CREATOR partner, never the brand's own page. Optional when partnerInstagramUserId is given; a creator with no Page is delivered on Instagram only. Where it applies: on bulk-push uploaded images or video the creator is the primary identity and the brand page / Instagram are the sponsor. On an existing Instagram post (instagramPostUrl / instagramMediaId, push or bulk-push) the brand stays the identity and the creator is named as the partner. Refused with a Facebook postId or reuseAdId, and single push refuses partner fields outside the Instagram post path. The creator must have approved the brand's partnership ad permission. The engine reads the creative back and creates no ad if Meta did not store the partnership.",
+                "pattern": "^\\d+$",
                 "type": "string"
               },
               "portraitImagePath": {
@@ -4222,12 +4276,18 @@
           },
           "type": "array"
         },
+        "partnerAdFormat": {
+          "description": "Partnership ad: branded_content.ad_format. 1 = show creator and brand, 2 = show only the primary identity (the creator on uploaded media, the brand on its own Instagram post), 3 = let Meta choose (default). Only with partnerPageId / partnerInstagramUserId.",
+          "maximum": 9007199254740991,
+          "minimum": -9007199254740991,
+          "type": "integer"
+        },
         "partnerInstagramUserId": {
-          "description": "Instagram user id to publish from alongside partnerPageId (allowlisted / partnership ads). Numeric. Requires partnerPageId, because an Instagram-only override would publish from the BRAND page on Facebook placements and the creator on Instagram; the engine refuses that split identity.",
+          "description": "Partnership ad: numeric Instagram user id of the CREATOR partner, never the brand's own account. May be passed alone (Instagram-only creator) or with partnerPageId. Where it applies: on bulk-push uploaded images or video the creator is the primary identity and the brand page / Instagram are the sponsor. On an existing Instagram post (instagramPostUrl / instagramMediaId, push or bulk-push) the brand stays the identity and the creator is named as the partner. Refused with a Facebook postId or reuseAdId, and single push refuses partner fields outside the Instagram post path. The creator must have approved the brand's partnership ad permission. The engine reads the creative back and creates no ad if Meta did not store the partnership.",
           "type": "string"
         },
         "partnerPageId": {
-          "description": "Publish this push from a CREATOR page instead of the brand page (allowlisted / partnership ads). Numeric Meta page id. The ad account must already hold posting permission on that page, granted by the creator. Verified live: the RIPIT partnership ad set publishes from page 117203078065824 while brand ads use 902808256258024. NOTE: the resulting ad is served from the creator handle but carries no Paid-partnership label, so confirm the creator agreement covers it.",
+          "description": "Partnership ad (Meta's Paid partnership label): numeric Facebook Page id of the CREATOR partner, never the brand's own page. Optional when partnerInstagramUserId is given; a creator with no Page is delivered on Instagram only. Where it applies: on bulk-push uploaded images or video the creator is the primary identity and the brand page / Instagram are the sponsor. On an existing Instagram post (instagramPostUrl / instagramMediaId, push or bulk-push) the brand stays the identity and the creator is named as the partner. Refused with a Facebook postId or reuseAdId, and single push refuses partner fields outside the Instagram post path. The creator must have approved the brand's partnership ad permission. The engine reads the creative back and creates no ad if Meta did not store the partnership.",
           "type": "string"
         },
         "preview": {

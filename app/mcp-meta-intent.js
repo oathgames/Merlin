@@ -56,6 +56,24 @@ const INSTAGRAM_MEDIA_TYPE_DESC = 'Type of the existing Instagram post: image, v
   + 'Pass "video" for a Reel or video post so the ad is built with the video creative settings on the first try. '
   + 'Optional: when omitted and Meta reports the post is a video, the engine retries once with the video settings.';
 
+// Partnership ads (autocmo-core meta_partner_identity.go and
+// meta_partner_existing_post.go). Keys equal the Go json tags on Command and
+// BulkAd (Rule 23). Shared by meta_ads and the intent tools so the surfaces
+// cannot drift. Ids are numeric Graph ids, pinned at the boundary per ad.
+const PARTNER_SCOPE_DESC = ' Where it applies: on bulk-push uploaded images or video the creator is the primary identity and the brand page / Instagram are the sponsor. '
+  + 'On an existing Instagram post (instagramPostUrl / instagramMediaId, push or bulk-push) the brand stays the identity and the creator is named as the partner. '
+  + 'Refused with a Facebook postId or reuseAdId, and single push refuses partner fields outside the Instagram post path. '
+  + "The creator must have approved the brand's partnership ad permission. The engine reads the creative back and creates no ad if Meta did not store the partnership.";
+const PARTNER_PAGE_ID_DESC = "Partnership ad (Meta's Paid partnership label): numeric Facebook Page id of the CREATOR partner, never the brand's own page. "
+  + 'Optional when partnerInstagramUserId is given; a creator with no Page is delivered on Instagram only.' + PARTNER_SCOPE_DESC;
+const PARTNER_IG_USER_ID_DESC = "Partnership ad: numeric Instagram user id of the CREATOR partner, never the brand's own account. "
+  + 'May be passed alone (Instagram-only creator) or with partnerPageId.' + PARTNER_SCOPE_DESC;
+const PARTNER_AD_FORMAT_DESC = 'Partnership ad: branded_content.ad_format. 1 = show creator and brand, 2 = show only the primary identity '
+  + '(the creator on uploaded media, the brand on its own Instagram post), 3 = let Meta choose (default). Only with partnerPageId / partnerInstagramUserId.';
+const BULK_AD_PARTNER_DESC = 'Per-ad partner, existing Instagram post ads only (instagramPostUrl / instagramMediaId): overrides the push-level partner for this ad; '
+  + 'refused on any other ad. ';
+const PARTNER_ID_MSG = 'partner ids must be numeric Meta ids';
+
 // App install pushes (2026-12-06, autocmo-core meta_app_promotion.go). Read by
 // Command.AppID / Command.AppStoreURL; the spellings appId / appStoreUrl are
 // pinned by TestMetaBulkPushWireTagsMatchMCPSchema in autocmo-core. Shared by
@@ -303,6 +321,12 @@ function buildMetaIntentTools({ tool, z, ctx, defineTool, runBinary, validateBud
       adName: z.string().optional().describe('Explicit ad name. Required with instagramPostUrl / instagramMediaId.'),
       targetAdSetId: z.string().optional().describe('Instagram post ads only: add the ad to this EXISTING ad set; its budget and targeting are untouched and dailyBudget is not applied. Get ids from meta_audit list-adsets.'),
       adSetName: z.string().optional().describe('Instagram post ads only: explicit name of the ad set to create (or reuse when one with this name already exists in the campaign) at dailyBudget.'),
+      // Partnership on the brand's existing Instagram post (single push reads
+      // Command.PartnerPageID / PartnerInstagramUserID / PartnerAdFormat only
+      // on that path and refuses them anywhere else).
+      partnerPageId: z.string().regex(META_NUMERIC_ID, PARTNER_ID_MSG).optional().describe('Instagram post ads only. ' + PARTNER_PAGE_ID_DESC),
+      partnerInstagramUserId: z.string().regex(META_NUMERIC_ID, PARTNER_ID_MSG).optional().describe('Instagram post ads only. ' + PARTNER_IG_USER_ID_DESC),
+      partnerAdFormat: z.number().int().optional().describe('Instagram post ads only. ' + PARTNER_AD_FORMAT_DESC),
     },
     handler: async (args) => {
       const budgetErr = guardBudget(args);
@@ -384,6 +408,12 @@ function buildMetaIntentTools({ tool, z, ctx, defineTool, runBinary, validateBud
         instagramMediaId: z.string().regex(META_NUMERIC_ID, IG_MEDIA_ID_MSG).optional(),
         instagramMediaType: z.enum(INSTAGRAM_MEDIA_TYPES).optional().describe(INSTAGRAM_MEDIA_TYPE_DESC),
         instagramPostUrl: z.string().optional(),
+        // Per-ad partnership on an existing Instagram post (BulkAd
+        // PartnerPageID / PartnerInstagramUserID / PartnerAdFormat). Undeclared,
+        // zod stripped them and a per-ad partner request ran as a plain ad.
+        partnerPageId: z.string().regex(META_NUMERIC_ID, PARTNER_ID_MSG).optional().describe(BULK_AD_PARTNER_DESC + PARTNER_PAGE_ID_DESC),
+        partnerInstagramUserId: z.string().regex(META_NUMERIC_ID, PARTNER_ID_MSG).optional().describe(BULK_AD_PARTNER_DESC + PARTNER_IG_USER_ID_DESC),
+        partnerAdFormat: z.number().int().optional().describe(BULK_AD_PARTNER_DESC + PARTNER_AD_FORMAT_DESC),
       })).describe('Array of ads (up to 50). An ad with instagramPostUrl (post or Reel link, or bare shortcode) or instagramMediaId (numeric Graph media id) runs that EXISTING organic Instagram post as the ad, keeping its likes and comments; it needs an explicit name, sharedAdSet:true and targetAdSetId or adSetName, and carries no imagePath/videoPath/postId. Each ad accepts an optional `name`, the explicit ad name in Ads Manager. Omit it and the ad is auto-named, which makes a batch reusing several distinct posts impossible to tell apart in reporting. `description` is the third Meta copy slot (under the headline), separate copy from `headline`: an offer or spec line. It falls back to the batch-wide adDescription, then to each creative shape\'s historical default.'),
       campaignId: z.string().optional().describe('Target campaign ID. When set, all ads land in this exact campaign. Wins over campaignName.'),
       campaignName: z.string().optional().describe('Target campaign name, looked up via metaFindCampaign. Fails if not found rather than auto-creating, so the user knows their pick wasn\'t honored. Pass createCampaignIfMissing:true to create it instead. Use campaignId for stricter routing.'),
@@ -397,8 +427,9 @@ function buildMetaIntentTools({ tool, z, ctx, defineTool, runBinary, validateBud
       // Command.PublishPageID / PublishInstagramID (meta_publish_identity.go).
       publishPageId: z.string().optional().describe("meta-push / bulk-push only: publish THIS push from a second brand or retail Facebook page on the same ad account (e.g. a retailer page), instead of the configured brand page. Numeric page id. The engine verifies the page is publishable by the ad account (promote_pages or the token's pages) and refuses otherwise; the override is logged naming both pages and applies to this push only. Not a partnership ad: no Paid-partnership label. Mutually exclusive with partnerPageId, postId and reuseAdId."),
       publishInstagramId: z.string().optional().describe("Instagram user id to publish from alongside publishPageId. Numeric. Omit it and the ads carry NO Instagram identity (the brand Instagram is never used as a fallback). Requires publishPageId."),
-      partnerPageId: z.string().optional().describe("Publish this push from a CREATOR page instead of the brand page (allowlisted / partnership ads). Numeric Meta page id. The ad account must already hold posting permission on that page, granted by the creator. Verified live: the RIPIT partnership ad set publishes from page 117203078065824 while brand ads use 902808256258024. NOTE: the resulting ad is served from the creator handle but carries no Paid-partnership label, so confirm the creator agreement covers it."),
-      partnerInstagramUserId: z.string().optional().describe("Instagram user id to publish from alongside partnerPageId (allowlisted / partnership ads). Numeric. Requires partnerPageId, because an Instagram-only override would publish from the BRAND page on Facebook placements and the creator on Instagram; the engine refuses that split identity."),
+      partnerPageId: z.string().optional().describe(PARTNER_PAGE_ID_DESC),
+      partnerInstagramUserId: z.string().optional().describe(PARTNER_IG_USER_ID_DESC),
+      partnerAdFormat: z.number().int().optional().describe(PARTNER_AD_FORMAT_DESC),
       campaignDailyBudget: z.number().optional().describe('Campaign-level daily budget in DOLLARS. Read only under campaignBudgetMode \'cbo\', where it is the real spend governor and is validated against maxDailyAdBudget - an over-cap value is refused, never silently clamped.'),
       // REGRESSION GUARD (2026-10-08, bulkpush-shared-adset-budget, Rules 1 + 23 + 25):
       // the top-level budget was never declared here, so zod stripped it and a
@@ -1622,4 +1653,4 @@ function buildMetaIntentTools({ tool, z, ctx, defineTool, runBinary, validateBud
   return tools;
 }
 
-module.exports = { buildMetaIntentTools, META_NUMERIC_ID, BULK_AD_VIDEO_ID_DESC, BULK_AD_REUSE_AD_ID_DESC, SPEND_GUARD_FORCE_DESC, IG_MEDIA_ID_MSG, INSTAGRAM_MEDIA_TYPES, INSTAGRAM_MEDIA_TYPE_DESC, BULK_PUSH_APP_ID_DESC, BULK_PUSH_APP_STORE_URL_DESC, APP_STORE_URL_RE, APP_STORE_URL_MSG };
+module.exports = { buildMetaIntentTools, META_NUMERIC_ID, BULK_AD_VIDEO_ID_DESC, BULK_AD_REUSE_AD_ID_DESC, SPEND_GUARD_FORCE_DESC, IG_MEDIA_ID_MSG, INSTAGRAM_MEDIA_TYPES, INSTAGRAM_MEDIA_TYPE_DESC, BULK_PUSH_APP_ID_DESC, BULK_PUSH_APP_STORE_URL_DESC, APP_STORE_URL_RE, APP_STORE_URL_MSG, PARTNER_PAGE_ID_DESC, PARTNER_IG_USER_ID_DESC, PARTNER_AD_FORMAT_DESC, BULK_AD_PARTNER_DESC, PARTNER_ID_MSG };
