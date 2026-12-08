@@ -105,6 +105,25 @@ const PROVIDERS = {
     // re-add it as a default here.
     extraParams: {},
   },
+  // meta_instagram: the OPT-IN "Connect Instagram creators" login
+  // (2026-12-08, ig-creator-access). Mirrors autocmo-core/oauth.go
+  // getMetaInstagramCreatorsOAuth: the SAME Meta app, the Meta Ads scopes
+  // above PLUS instagram_basic + instagram_branded_content_ads_brand. The
+  // binary exchanges its code through the Worker's "meta" branch (BFFKey)
+  // and stores ONLY metaInstagramCreatorsToken, so the Meta ads connection
+  // is never changed by it. extraParams stays empty for the same reason as
+  // meta: a FBLB config_id pins its own permission set and would drop the
+  // Instagram scopes. Parity: oauth-provider-config.test.js.
+  meta_instagram: {
+    displayName: 'Instagram creators',
+    providerKey: 'meta_instagram',
+    authUrl: 'https://www.facebook.com/v24.0/dialog/oauth',
+    clientId: '823058806852722',
+    scopes: 'ads_management,pages_manage_ads,pages_read_engagement,business_management,pages_show_list,catalog_management,instagram_basic,instagram_branded_content_ads_brand',
+    redirectUri: 'https://merlingotme.com/auth/callback',
+    usesPKCE: false,
+    extraParams: {},
+  },
   tiktok: {
     displayName: 'TikTok Ads',
     providerKey: 'tiktok',
@@ -379,6 +398,7 @@ const PROVIDERS = {
 // rejection ground.
 const ACTIVE_PLATFORMS = Object.freeze([
   'meta',
+  'meta_instagram',
   'tiktok',
   'google',
   'amazon',
