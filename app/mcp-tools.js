@@ -1693,7 +1693,13 @@ function buildTools(tool, z, ctx) {
       + 'audiences (read only: every user list / Customer Match list with size for Search and Display, membership status, eligibility and match rate, '
       + 'plus the excluded lists of each ENABLED campaign (for Demand Gen, per ad group) and customer acquisition goal mode; flags prospecting campaigns and Demand Gen ad groups that exclude no customers), '
       + 'exclude-audience (attach userListId as a negative audience to campaignIds in one all-or-nothing request: SEARCH and DISPLAY at campaign level, DEMAND_GEN on every ad group of the campaign; '
-      + 'do not mix DEMAND_GEN with SEARCH/DISPLAY in one call; skips campaigns and ad groups that already exclude it; refuses Performance Max, which needs the "new customers only" customer acquisition goal instead; shows an approval card).',
+      + 'do not mix DEMAND_GEN with SEARCH/DISPLAY in one call; skips campaigns and ad groups that already exclude it; refuses Performance Max, which needs the "new customers only" customer acquisition goal instead; shows an approval card), '
+      + 'keywords-list (read only: every keyword in a Search campaign, or one adGroupId, with match type, status, quality score, final URLs and the last `days` of metrics, plus the campaign\'s ad groups; pass campaignId), '
+      + 'adgroup-create (add one ENABLED ad group to an existing Search campaign: campaignId + adGroupName; cpcBidMicros required for manual CPC campaigns; copyAdsFromAdGroupId copies up to 3 ENABLED, policy-approved responsive search ads from that ad group, optionally repointed to finalUrl. '
+      + 'Without approved it previews the campaign status, which ads would be copied or skipped, and whether it can serve right away. In an ENABLED campaign with copied ads it can start spending as soon as it is created; shows an approval card), '
+      + 'keywords-add (add keywords to one adGroupId in one batch: keywords as plain strings or {text, matchType, finalUrl} objects, default matchType for plain strings, optional default finalUrl; skips keywords already in the ad group. Without approved it only previews. New keywords in a live ad group can start spend; shows an approval card), '
+      + 'keyword-status (pause or enable existing keywords in one adGroupId: criterionIds or keywords, status PAUSED or ENABLED; never removes a keyword. Without approved it only previews. Enabling can start spend; shows an approval card), '
+      + 'pmax-search-themes (Performance Max search themes: campaignId alone lists each asset group\'s themes; add themes to assetGroupId or allAssetGroups=true, up to 25 per asset group, skipping duplicates. Without approved it only previews; shows an approval card).',
     destructive: true,
     idempotent: true,
     costImpact: 'spend',
@@ -1701,7 +1707,7 @@ function buildTools(tool, z, ctx) {
     concurrency: { platform: 'google' },
     preview: false,
     input: {
-      action: z.enum(['push', 'insights', 'kill', 'duplicate', 'setup', 'status', 'demandgen-push', 'activate', 'video-insights', 'budget-status', 'budget', 'brand-exclusion-preview', 'brand-exclusion', 'search-create', 'audiences', 'exclude-audience']).describe('Operation'),
+      action: z.enum(['push', 'insights', 'kill', 'duplicate', 'setup', 'status', 'demandgen-push', 'activate', 'video-insights', 'budget-status', 'budget', 'brand-exclusion-preview', 'brand-exclusion', 'search-create', 'audiences', 'exclude-audience', 'keywords-list', 'adgroup-create', 'keywords-add', 'keyword-status', 'pmax-search-themes']).describe('Operation'),
       brand: brandSchema,
       adId: z.string().optional(),
       campaignId: z.string().optional(),
@@ -1744,7 +1750,28 @@ function buildTools(tool, z, ctx) {
       // AI Max for Search (engine google-ads-search-create). Keys match the
       // engine Command json tags verbatim; campaignName, adSetName, dailyBudget,
       // adLink, geoTargetConstants and the brand* keys above are shared.
-      keywords: z.array(z.string()).optional().describe('search-create: ad group keywords, added as BROAD match (max 80 chars / 10 words each)'),
+      // Items are plain strings (search-create, unchanged) or {text,
+      // matchType, finalUrl} objects (keywords-add / keyword-status). z.any()
+      // because the engine's googleKeywordList.UnmarshalJSON is the validator
+      // for both shapes and refuses anything else with a clear message.
+      keywords: z.array(z.any()).optional().describe('search-create: ad group keywords as plain strings, added as BROAD match (max 80 chars / 10 words each); a finalUrl on a keyword is refused here. '
+        + 'keywords-add: plain strings or {text, matchType (EXACT, PHRASE or BROAD), finalUrl (https)} objects. keyword-status: keywords to pause or enable, matched by text and match type'),
+      // Keyword management (engine google-ads-keywords-list / -adgroup-create /
+      // -keywords-add / -keyword-status / -pmax-search-themes,
+      // googleads_keywords.go + googleads_pmax_themes.go). Keys match the Go
+      // Command json tags verbatim.
+      adGroupId: z.string().optional().describe('keywords-list: limit to this ad group. keywords-add / keyword-status: required, the numeric Search ad group id'),
+      adGroupName: z.string().optional().describe('adgroup-create: name of the new ad group (must not already exist in the campaign)'),
+      cpcBidMicros: z.number().int().optional().describe('adgroup-create: ad group max CPC in MICROS ($1.50 = 1500000), whole cents only; required when the campaign uses manual CPC'),
+      copyAdsFromAdGroupId: z.string().optional().describe('adgroup-create: copy up to 3 ENABLED, policy-approved responsive search ads from this ad group in the same campaign; skipped ads are listed in the preview'),
+      finalUrl: z.string().optional().describe('adgroup-create: https landing page for the copied ads (needs copyAdsFromAdGroupId). keywords-add: default https final URL for keywords without their own'),
+      matchType: z.enum(['EXACT', 'PHRASE', 'BROAD']).optional().describe('keywords-add / keyword-status: match type for keywords given as plain strings'),
+      criterionIds: z.array(z.string()).optional().describe('keyword-status: keyword criterion ids (from keywords-list) to pause or enable'),
+      status: z.enum(['PAUSED', 'ENABLED']).optional().describe('keyword-status: PAUSED or ENABLED. Enabling a keyword can start spend'),
+      days: z.number().int().optional().describe('keywords-list: days of metrics, 1 to 365, default 30'),
+      themes: z.array(z.string()).optional().describe('pmax-search-themes: search themes to add (max 80 characters / 10 words each, no special characters such as ! @ % * ,)'),
+      assetGroupId: z.string().optional().describe('pmax-search-themes: the asset group to add themes to'),
+      allAssetGroups: z.boolean().optional().describe('pmax-search-themes: add themes to every non-removed asset group in campaignId (instead of assetGroupId)'),
       negativeKeywords: z.array(z.string()).optional().describe('search-create: campaign-level negative keywords'),
       headlines: z.array(z.string()).optional().describe('search-create: responsive search ad headlines, 3 to 15, max 30 characters each, all distinct'),
       descriptions: z.array(z.string()).optional().describe('search-create: responsive search ad descriptions, 2 to 4, max 90 characters each'),
@@ -1758,7 +1785,7 @@ function buildTools(tool, z, ctx) {
       // Go Command json tags; see TestExcludeAudience_WireTags.
       userListId: z.string().optional().describe('exclude-audience: numeric user list id to exclude (from the audiences action), e.g. a Customer Match purchaser list'),
       excludeUserListIds: z.array(z.string()).optional().describe('search-create: numeric user list ids to exclude from the new campaign as negative audiences. demandgen-push: user list ids excluded on the ad group (new or existing), verified on read-back'),
-      approved: z.boolean().optional().describe('Approval flag for activate, budget, brand-exclusion and exclude-audience. Set by the Electron approval card on user click; the engine REFUSES activation without it. Do not set true unless the user explicitly approved turning the campaign on.'),
+      approved: z.boolean().optional().describe('Approval flag for activate, budget, brand-exclusion, exclude-audience, adgroup-create, keywords-add, keyword-status and pmax-search-themes. Set by the Electron approval card on user click; without it those actions only preview and write nothing. Do not set true unless the user explicitly approved the change.'),
       force: z.boolean().optional().describe(SPEND_GUARD_FORCE_DESC),
     },
     // Handler does NOT auto-set args.approved; the approval card does.
@@ -1793,6 +1820,12 @@ function buildTools(tool, z, ctx) {
       if (args.action === 'audiences') {
         const { approved, force, ...rest } = args;
         return toEnvelope(await runBinary(ctx, 'google-ads-audiences', rest));
+      }
+      // keywords-list is READ_ONLY (uncarded): strip the write flags so it can
+      // never carry a write, same as the read aliases above.
+      if (args.action === 'keywords-list') {
+        const { approved, force, ...rest } = args;
+        return toEnvelope(await runBinary(ctx, 'google-ads-keywords-list', rest));
       }
       return toEnvelope(await runBinary(ctx, 'google-ads-' + args.action, args));
     },

@@ -31,7 +31,9 @@
       "flows-bulk-import",
       "install-ga4",
       "install-quiz-funnel",
+      "keyword-pause",
       "list-create",
+      "pmax-search-themes",
       "post",
       "publish",
       "quiz-funnel-gen",
@@ -136,6 +138,7 @@
       "gmv-max-videos",
       "insights",
       "keywords",
+      "keywords-list",
       "landing-audit",
       "list",
       "list-avatars",
@@ -159,12 +162,15 @@
     ],
     "spendActions": [
       "activate",
+      "adgroup-create",
       "budget",
       "bulk-push",
       "create-ad",
       "create-campaign",
       "demandgen-push",
       "duplicate",
+      "keyword-status",
+      "keywords-add",
       "kill",
       "lockdown",
       "push",
@@ -1392,7 +1398,7 @@
         "idempotent": true,
         "preview": false
       },
-      "description": "Manage Google Ads campaigns: create, check performance, pause/scale, and run YouTube Shorts video ads. Actions: status, setup, push (Performance Max image ad), insights, kill, duplicate, demandgen-push (YouTube Shorts / Demand Gen VIDEO ads: builds a PAUSED Demand Gen campaign + ad group and one video ad per ads[] entry. Each ad takes EITHER youtubeVideoId (an existing YouTube video id or any YouTube/Shorts URL, e.g. the brand's organic Shorts, no upload) OR videoPath (a local mp4, e.g. a Meta winner, uploaded unlisted through Google Ads; uploads run as a background job, poll jobs_poll). Needs campaignName + adSetName (or targetAdSetId), dailyBudget for a new campaign, businessName (<=25 chars), logoPath (square logo), and per ad: name, headline (<=40 chars, up to 5 lines split by |), body (description <=90), link. Optional excludeUserListIds (user list ids from audiences) excludes those customers on the ad group. Re-running is idempotent: existing ads are skipped by name.), activate (turn a PAUSED Google campaign on; pass campaignId; shows an approval card), video-insights (per-ad Demand Gen video performance; batchCount = days), budget-status (read one campaign's daily budget, bidding strategy, and whether the budget is shared; pass campaignId), budget (change one campaign's daily budget: campaignId + dailyBudget in dollars; refuses shared budgets; shows an approval card), brand-exclusion-preview (Performance Max brand exclusions, read only: looks up brandQuery in Google's brand directory and shows the list + campaigns that would change), brand-exclusion (apply it: builds or reuses the brand list brandListName, adds brandEntityIds from the preview, and attaches it as a negative to every PMax campaign or to campaignIds; re-running is idempotent; shows an approval card), search-create (AI Max for Search: builds one PAUSED Search campaign in a single all-or-nothing request, with AI Max on, maximize conversion value bidding (optional targetRoas), Google Search only, one ad group (adSetName, default the campaign name), BROAD keywords, optional negativeKeywords, and one responsive search ad. Needs campaignName (must not already exist), dailyBudget, adLink (https), keywords, 3 to 15 headlines (<=30 chars each), 2 to 4 descriptions (<=90 chars each); optional path1/path2 (<=15 chars), finalUrlExpansion (default true), geoTargetConstants (default US), brandExclusion=true to attach a negative brand list (reuses brandListName, or creates it from brandEntityIds / brandQuery). excludeUserListIds = user list ids (from audiences) excluded as negative audiences in the same request. Always shows an approval card; start it later with activate), audiences (read only: every user list / Customer Match list with size for Search and Display, membership status, eligibility and match rate, plus the excluded lists of each ENABLED campaign (for Demand Gen, per ad group) and customer acquisition goal mode; flags prospecting campaigns and Demand Gen ad groups that exclude no customers), exclude-audience (attach userListId as a negative audience to campaignIds in one all-or-nothing request: SEARCH and DISPLAY at campaign level, DEMAND_GEN on every ad group of the campaign; do not mix DEMAND_GEN with SEARCH/DISPLAY in one call; skips campaigns and ad groups that already exclude it; refuses Performance Max, which needs the \"new customers only\" customer acquisition goal instead; shows an approval card).",
+      "description": "Manage Google Ads campaigns: create, check performance, pause/scale, and run YouTube Shorts video ads. Actions: status, setup, push (Performance Max image ad), insights, kill, duplicate, demandgen-push (YouTube Shorts / Demand Gen VIDEO ads: builds a PAUSED Demand Gen campaign + ad group and one video ad per ads[] entry. Each ad takes EITHER youtubeVideoId (an existing YouTube video id or any YouTube/Shorts URL, e.g. the brand's organic Shorts, no upload) OR videoPath (a local mp4, e.g. a Meta winner, uploaded unlisted through Google Ads; uploads run as a background job, poll jobs_poll). Needs campaignName + adSetName (or targetAdSetId), dailyBudget for a new campaign, businessName (<=25 chars), logoPath (square logo), and per ad: name, headline (<=40 chars, up to 5 lines split by |), body (description <=90), link. Optional excludeUserListIds (user list ids from audiences) excludes those customers on the ad group. Re-running is idempotent: existing ads are skipped by name.), activate (turn a PAUSED Google campaign on; pass campaignId; shows an approval card), video-insights (per-ad Demand Gen video performance; batchCount = days), budget-status (read one campaign's daily budget, bidding strategy, and whether the budget is shared; pass campaignId), budget (change one campaign's daily budget: campaignId + dailyBudget in dollars; refuses shared budgets; shows an approval card), brand-exclusion-preview (Performance Max brand exclusions, read only: looks up brandQuery in Google's brand directory and shows the list + campaigns that would change), brand-exclusion (apply it: builds or reuses the brand list brandListName, adds brandEntityIds from the preview, and attaches it as a negative to every PMax campaign or to campaignIds; re-running is idempotent; shows an approval card), search-create (AI Max for Search: builds one PAUSED Search campaign in a single all-or-nothing request, with AI Max on, maximize conversion value bidding (optional targetRoas), Google Search only, one ad group (adSetName, default the campaign name), BROAD keywords, optional negativeKeywords, and one responsive search ad. Needs campaignName (must not already exist), dailyBudget, adLink (https), keywords, 3 to 15 headlines (<=30 chars each), 2 to 4 descriptions (<=90 chars each); optional path1/path2 (<=15 chars), finalUrlExpansion (default true), geoTargetConstants (default US), brandExclusion=true to attach a negative brand list (reuses brandListName, or creates it from brandEntityIds / brandQuery). excludeUserListIds = user list ids (from audiences) excluded as negative audiences in the same request. Always shows an approval card; start it later with activate), audiences (read only: every user list / Customer Match list with size for Search and Display, membership status, eligibility and match rate, plus the excluded lists of each ENABLED campaign (for Demand Gen, per ad group) and customer acquisition goal mode; flags prospecting campaigns and Demand Gen ad groups that exclude no customers), exclude-audience (attach userListId as a negative audience to campaignIds in one all-or-nothing request: SEARCH and DISPLAY at campaign level, DEMAND_GEN on every ad group of the campaign; do not mix DEMAND_GEN with SEARCH/DISPLAY in one call; skips campaigns and ad groups that already exclude it; refuses Performance Max, which needs the \"new customers only\" customer acquisition goal instead; shows an approval card), keywords-list (read only: every keyword in a Search campaign, or one adGroupId, with match type, status, quality score, final URLs and the last `days` of metrics, plus the campaign's ad groups; pass campaignId), adgroup-create (add one ENABLED ad group to an existing Search campaign: campaignId + adGroupName; cpcBidMicros required for manual CPC campaigns; copyAdsFromAdGroupId copies up to 3 ENABLED, policy-approved responsive search ads from that ad group, optionally repointed to finalUrl. Without approved it previews the campaign status, which ads would be copied or skipped, and whether it can serve right away. In an ENABLED campaign with copied ads it can start spending as soon as it is created; shows an approval card), keywords-add (add keywords to one adGroupId in one batch: keywords as plain strings or {text, matchType, finalUrl} objects, default matchType for plain strings, optional default finalUrl; skips keywords already in the ad group. Without approved it only previews. New keywords in a live ad group can start spend; shows an approval card), keyword-status (pause or enable existing keywords in one adGroupId: criterionIds or keywords, status PAUSED or ENABLED; never removes a keyword. Without approved it only previews. Enabling can start spend; shows an approval card), pmax-search-themes (Performance Max search themes: campaignId alone lists each asset group's themes; add themes to assetGroupId or allAssetGroups=true, up to 25 per asset group, skipping duplicates. Without approved it only previews; shows an approval card).",
       "input": {
         "action": {
           "description": "Operation",
@@ -1412,11 +1418,24 @@
             "brand-exclusion",
             "search-create",
             "audiences",
-            "exclude-audience"
+            "exclude-audience",
+            "keywords-list",
+            "adgroup-create",
+            "keywords-add",
+            "keyword-status",
+            "pmax-search-themes"
           ],
           "type": "string"
         },
         "adBody": {
+          "type": "string"
+        },
+        "adGroupId": {
+          "description": "keywords-list: limit to this ad group. keywords-add / keyword-status: required, the numeric Search ad group id",
+          "type": "string"
+        },
+        "adGroupName": {
+          "description": "adgroup-create: name of the new ad group (must not already exist in the campaign)",
           "type": "string"
         },
         "adHeadline": {
@@ -1476,9 +1495,17 @@
           },
           "type": "array"
         },
-        "approved": {
-          "description": "Approval flag for activate, budget, brand-exclusion and exclude-audience. Set by the Electron approval card on user click; the engine REFUSES activation without it. Do not set true unless the user explicitly approved turning the campaign on.",
+        "allAssetGroups": {
+          "description": "pmax-search-themes: add themes to every non-removed asset group in campaignId (instead of assetGroupId)",
           "type": "boolean"
+        },
+        "approved": {
+          "description": "Approval flag for activate, budget, brand-exclusion, exclude-audience, adgroup-create, keywords-add, keyword-status and pmax-search-themes. Set by the Electron approval card on user click; without it those actions only preview and write nothing. Do not set true unless the user explicitly approved the change.",
+          "type": "boolean"
+        },
+        "assetGroupId": {
+          "description": "pmax-search-themes: the asset group to add themes to",
+          "type": "string"
         },
         "batchCount": {
           "description": "Days of data (-1=today, 7=last week, 30=last month)",
@@ -1552,12 +1579,35 @@
           },
           "type": "array"
         },
+        "copyAdsFromAdGroupId": {
+          "description": "adgroup-create: copy up to 3 ENABLED, policy-approved responsive search ads from this ad group in the same campaign; skipped ads are listed in the preview",
+          "type": "string"
+        },
+        "cpcBidMicros": {
+          "description": "adgroup-create: ad group max CPC in MICROS ($1.50 = 1500000), whole cents only; required when the campaign uses manual CPC",
+          "maximum": 9007199254740991,
+          "minimum": -9007199254740991,
+          "type": "integer"
+        },
+        "criterionIds": {
+          "description": "keyword-status: keyword criterion ids (from keywords-list) to pause or enable",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "ctaType": {
           "description": "demandgen-push: call to action, default SHOP_NOW (also BUY_NOW, ORDER_NOW, LEARN_MORE, SIGN_UP, WATCH_NOW, ...)",
           "type": "string"
         },
         "dailyBudget": {
           "type": "number"
+        },
+        "days": {
+          "description": "keywords-list: days of metrics, 1 to 365, default 30",
+          "maximum": 9007199254740991,
+          "minimum": -9007199254740991,
+          "type": "integer"
         },
         "descriptions": {
           "description": "search-create: responsive search ad descriptions, 2 to 4, max 90 characters each",
@@ -1572,6 +1622,10 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "finalUrl": {
+          "description": "adgroup-create: https landing page for the copied ads (needs copyAdsFromAdGroupId). keywords-add: default https final URL for keywords without their own",
+          "type": "string"
         },
         "finalUrlExpansion": {
           "description": "search-create: let AI Max send traffic to other pages on the site (default true); false keeps every click on adLink",
@@ -1600,10 +1654,8 @@
           "type": "string"
         },
         "keywords": {
-          "description": "search-create: ad group keywords, added as BROAD match (max 80 chars / 10 words each)",
-          "items": {
-            "type": "string"
-          },
+          "description": "search-create: ad group keywords as plain strings, added as BROAD match (max 80 chars / 10 words each); a finalUrl on a keyword is refused here. keywords-add: plain strings or {text, matchType (EXACT, PHRASE or BROAD), finalUrl (https)} objects. keyword-status: keywords to pause or enable, matched by text and match type",
+          "items": {},
           "type": "array"
         },
         "limit": {
@@ -1612,6 +1664,15 @@
         },
         "logoPath": {
           "description": "demandgen-push: absolute path to a square logo image (at least 128x128)",
+          "type": "string"
+        },
+        "matchType": {
+          "description": "keywords-add / keyword-status: match type for keywords given as plain strings",
+          "enum": [
+            "EXACT",
+            "PHRASE",
+            "BROAD"
+          ],
           "type": "string"
         },
         "negativeKeywords": {
@@ -1633,6 +1694,14 @@
           "description": "Sort results by: spend, roas, ctr, clicks, conversions",
           "type": "string"
         },
+        "status": {
+          "description": "keyword-status: PAUSED or ENABLED. Enabling a keyword can start spend",
+          "enum": [
+            "PAUSED",
+            "ENABLED"
+          ],
+          "type": "string"
+        },
         "targetAdSetId": {
           "description": "demandgen-push: existing Google ad group id to add ads to (instead of campaignName + adSetName)",
           "type": "string"
@@ -1644,6 +1713,13 @@
         "targetRoas": {
           "description": "search-create: target ROAS as a ratio (4 = 400%); omit for plain maximize conversion value",
           "type": "number"
+        },
+        "themes": {
+          "description": "pmax-search-themes: search themes to add (max 80 characters / 10 words each, no special characters such as ! @ % * ,)",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "userListId": {
           "description": "exclude-audience: numeric user list id to exclude (from the audiences action), e.g. a Customer Match purchaser list",
@@ -7332,8 +7408,8 @@
       "owner": "ryan"
     },
     {
-      "bodyBytes": 46482,
-      "bodySha256": "61d176cda8ae8f6291c3a87fa0cc1a524c27dfc6d716a26755569c867c858730",
+      "bodyBytes": 47188,
+      "bodySha256": "841958964351ce5f0ebe13218ead7bdbb58ee0146ef9a94e8c497fc9cd0bf6f5",
       "bytes_justification": "~30KB — this skill is the strategic core of Merlin's paid media brain. It covers seven ad platforms (Meta/TikTok/Google/Amazon/Reddit/LinkedIn/Etsy) plus margin-derived target ROAS, a statistical Promotion Gate, fatigue/frequency rules, CBO vs ABO scale logic, Decision Fact emission contract (kill/scale chain into merlin-daily), and platform-specific playbooks (Google brand-vs-non-brand, TikTok Spark Ads, etc.). Splitting by platform would duplicate the shared triage/Promotion Gate/margin/decision-fact sections and hide cross-platform reasoning (e.g. moving a Meta winner into TikTok Spark). Kept inside the Tier C 50KB budget.",
       "description": "Use when the user wants to push, publish, pause, kill, scale, duplicate, activate, lookalike, retarget, or set up paid ads on Meta, TikTok, Google Ads, Amazon, Reddit, LinkedIn, Pinterest, or Etsy. Also covers ad performance decisions (margin-derived target ROAS, Promotion Gate with Mann-Whitney U, kill thresholds, CBO vs ABO scale rules, frequency-based fatigue detection), budget caps, the daily Meta autonomous loop (merlin-daily → merlin-optimize → merlin-digest), ad intelligence rules (70/15/10 split, hook archetypes, format diversity, learning phase gate, attribution windows), and platform-specific playbooks (Meta ASC/CBO, TikTok Spark Ads, Google Ads brand/non-brand split + PMax hygiene).",
       "dir": "merlin-ads",

@@ -2956,6 +2956,11 @@ function translateTool(toolName, input) {
       'mailchimp-templates-bulk-upload': { label: 'Upload a folder of HTML files as Mailchimp templates', cost: 'Free' },
       'mailchimp-campaign-create':   { label: 'Create a Mailchimp email campaign (draft)', cost: 'Free — does not send' },
       'mailchimp-campaign-set-content': { label: 'Update the content of a Mailchimp campaign', cost: 'Free — does not send' },
+      // Google Ads keyword management (2026-12-08, google-keywords).
+      'google-ads-keywords-add':       { label: 'Add keywords to a Google Ads ad group', cost: 'Can start spend: new keywords in a live ad group can match searches right away' },
+      'google-ads-adgroup-create':     { label: 'Create a new ad group in a Google Search campaign', cost: 'Can start spend: in a live campaign, an ad group with copied ads starts serving as soon as it is created' },
+      'google-ads-keyword-status':     { label: 'Pause or turn on keywords in a Google Ads ad group', cost: 'Turning keywords on can start spend; pausing stops them matching searches' },
+      'google-ads-pmax-search-themes': { label: 'Add search themes to a Google Performance Max campaign', cost: 'No new budget. Changes which searches the live campaign can show ads on' },
       'merchant-sync-shopify':       { label: 'Push your Shopify catalog to Google Merchant Center', cost: 'No ad spend — updates the product feed your Google Shopping ads serve from' },
       // Permanent marketing-asset deletes. The engine refuses each of these
       // without the approved flag (merlin-core PR #387); the card is the
@@ -3000,6 +3005,19 @@ function translateTool(toolName, input) {
       'campaign-set-content': { label: 'Update the content of a Mailchimp campaign', cost: 'Free — does not send' },
     };
     if (mcpMailchimpLabels[input.action]) return mcpMailchimpLabels[input.action];
+  }
+
+  // MCP google_ads keyword-management carded writes (2026-12-08,
+  // google-keywords). The SPEND-class ones (keywords-add, adgroup-create,
+  // keyword-status ENABLED) are labelled in handleToolApproval's spend
+  // translations; these two land on the CARDED_DESTRUCTIVE branch.
+  if (toolName === 'mcp__merlin__google_ads' && input) {
+    if (input.action === 'keyword-status' && input.status === 'PAUSED') {
+      return { label: 'Pause keywords in a Google Ads ad group', cost: 'No new spend. The paused keywords stop matching searches until you enable them again' };
+    }
+    if (input.action === 'pmax-search-themes') {
+      return { label: 'Add search themes to a Google Performance Max campaign', cost: 'No new budget. Changes which searches the live campaign can show ads on' };
+    }
   }
 
   // MCP gorgias raw export (2026-09-28, gorgias-raw). The card must say in
@@ -3299,6 +3317,9 @@ async function handleToolApproval(toolName, input, opts) {
       const translations = {
         'push': { label: 'Publish this ad', cost: `$${adBudget}/day budget` },
         'search-create': { label: 'Create a Google AI Max Search campaign (starts paused)', cost: `$${adBudget}/day budget` },
+        'keywords-add': { label: 'Add keywords to a Google Ads ad group', cost: 'Can start spend: new keywords in a live ad group can match searches right away, within the campaign\'s existing budget' },
+        'adgroup-create': { label: 'Create a new ad group in a Google Search campaign', cost: 'Can start spend: in a live campaign, an ad group with copied ads starts serving as soon as it is created, within the campaign\'s existing budget' },
+        'keyword-status': { label: 'Turn on keywords in a Google Ads ad group', cost: 'Can start spend: enabled keywords match searches again, within the campaign\'s existing budget' },
         'duplicate': { label: 'Scale this winning ad', cost: 'Increases budget' },
         'setup': { label: 'Set up ad campaigns', cost: 'Free' },
         'setup-retargeting': { label: 'Set up retargeting audiences', cost: 'Free' },

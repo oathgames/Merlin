@@ -77,6 +77,11 @@ const BASH_SPEND = new Set([
   // Google Ads
   'google-ads-activate', 'google-ads-budget', 'google-ads-duplicate', 'google-ads-setup',
   'google-ads-demandgen-push', 'google-ads-search-create',
+  // Google Ads keyword management (MCP 'keywords-add' / 'adgroup-create' /
+  // 'keyword-status'). Each can start spend with no budget number to check.
+  // keyword-status cards as spend even for a pause: Go binds the status key
+  // case-insensitively, so the shell text cannot prove it only pauses.
+  'google-ads-keywords-add', 'google-ads-adgroup-create', 'google-ads-keyword-status',
   // OpenAI Ads, LinkedIn, Amazon, TikTok, Pinterest, X
   'openai-ads-push', 'openai-ads-activate', 'openai-ads-budget',
   'linkedin-push', 'linkedin-duplicate', 'linkedin-budget', 'linkedin-setup',
@@ -203,6 +208,9 @@ const BASH_CARDED_DESTRUCTIVE = new Set([
   // 'post', the Postscript flow writes) or via 'setup' (audience creation,
   // customer-list upload, frequency cap) with no budget to show.
   'google-ads-brand-exclusion', 'google-ads-exclude-audience',
+  // MCP 'pmax-search-themes' (CARDED_DESTRUCTIVE): changes what live PMax
+  // asset groups serve on, no new budget.
+  'google-ads-pmax-search-themes',
   'google-analytics-create-key-event', 'google-analytics-archive-key-event',
   'google-analytics-create-custom-dimension', 'google-analytics-create-custom-metric',
   'google-analytics-create-audience', 'google-analytics-update-property-settings',
