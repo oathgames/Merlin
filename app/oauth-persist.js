@@ -4,6 +4,9 @@
 
 const VAULT_SENSITIVE_KEYS = [
   'metaAccessToken',
+  // Opt-in "Connect Instagram creators" token (2026-12-08,
+  // meta_instagram_creators.go). A Meta user token: vaulted, never plaintext.
+  'metaInstagramCreatorsToken',
   'tiktokAccessToken',
   'tiktokRefreshToken',
   'googleAccessToken',

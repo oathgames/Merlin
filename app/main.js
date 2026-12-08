@@ -2814,6 +2814,7 @@ function translateTool(toolName, input) {
       'meta-duplicate':{ label: 'Scale this winning ad', cost: 'Increases budget' },
       'meta-budget':   { label: 'Change a Facebook campaign or ad set daily budget', cost: 'Changes daily ad spend' },
       'meta-login':    { label: 'Connect to your Facebook Ads account', cost: 'Free' },
+      'meta-instagram-login': { label: 'Connect Instagram creators for this brand', cost: 'Free' },
       'meta-discover': { label: 'Find your ad accounts', cost: 'Free' },
       'image':         { label: 'Generate an ad image', cost: '~$0.04' },
       'generate':      { label: 'Create a video ad', cost: '~$0.50' },
@@ -9529,6 +9530,10 @@ const BRAND_KEYS = [
   // Meta correctly derives the IG identity from the ad's own page. Mirror of
   // brandScopedKeys in autocmo-core/vault.go.
   'metaInstagramUserId',
+  // metaInstagramCreatorsToken (2026-12-08): token from the optional Connect
+  // Instagram creators sign-in. Per brand like metaAccessToken, no _global
+  // fallback. Mirror of brandScopedKeys in autocmo-core/vault.go.
+  'metaInstagramCreatorsToken',
   'tiktokAccessToken', 'tiktokAdvertiserId', 'tiktokPixelId',
   'shopifyStore', 'shopifyAccessToken',
   // googleTokenScope rides with googleAccessToken (same oauthVaultScope()
@@ -10790,7 +10795,14 @@ ipcMain.handle('disconnect-platform', (_, platform, brandName) => {
       // adAccountName / pageName / pixelName are the display labels of those
       // ids (BRAND_KEYS, 2026-08-13); a label left behind after a disconnect
       // would describe an account the brand is no longer connected to.
-      meta: ['metaAccessToken', 'metaAdAccountId', 'metaPageId', 'metaPixelId', 'metaInstagramUserId', 'adAccountName', 'pageName', 'pixelName'],
+      // metaInstagramCreatorsToken (2026-12-08) is the optional Instagram
+      // creators grant layered on this Meta connection: disconnecting Meta
+      // drops it too, so a reconnect to a different Meta account never reads
+      // Instagram data with the old account's grant.
+      meta: ['metaAccessToken', 'metaAdAccountId', 'metaPageId', 'metaPixelId', 'metaInstagramUserId', 'adAccountName', 'pageName', 'pixelName', 'metaInstagramCreatorsToken', 'metaInstagramCreatorsTokenExpiresAt'],
+      // Disconnect ONLY the Instagram creators grant; the Meta ads
+      // connection stays.
+      meta_instagram: ['metaInstagramCreatorsToken', 'metaInstagramCreatorsTokenExpiresAt'],
       tiktok: ['tiktokAccessToken', 'tiktokRefreshToken', 'tiktokTokenExpiresAt', 'tiktokAdvertiserId', 'tiktokPixelId'],
       // The GA4 measurement id and the GTM account/container/workspace ids are
       // selections made under this Google grant (brandScopedKeys in

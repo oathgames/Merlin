@@ -179,6 +179,15 @@ const UNEXPOSED_ENGINE_ACTIONS = Object.freeze({
     'OAuth entry point. Reached through platform_login / the connect tiles in',
     'main.js, not through a Meta domain tool. Listed in BRAND_OPTIONAL_ACTIONS.',
   ].join(' '),
+  'meta-instagram-login': [
+    'OAuth entry point for the opt-in Connect Instagram creators consent.',
+    'Reached through platform_login with platform meta_instagram, which runs',
+    'the fast-open flow (ACTIVE_PLATFORMS) and the oauth-exchange action with',
+    'platform meta_instagram; the bare action is the binary-side equivalent',
+    'and is deliberately not a Meta domain tool verb, the same as meta-login.',
+    'It is brand-REQUIRED (the token is brand scoped), so it is not in',
+    'BRAND_OPTIONAL_ACTIONS.',
+  ].join(' '),
 });
 
 // ── 1. ENGINE → MCP ──────────────────────────────────────────────────

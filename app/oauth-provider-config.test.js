@@ -53,14 +53,14 @@ function parseUrl(u) {
 
 // ── Structural checks ───────────────────────────────────────────────
 
-test('PROVIDERS has entries for all 10 fast-open targets', () => {
-  const expected = ['meta', 'tiktok', 'google', 'shopify', 'amazon', 'reddit', 'etsy', 'linkedin', 'stripe', 'slack'];
+test('PROVIDERS has entries for all 11 fast-open targets', () => {
+  const expected = ['meta', 'meta_instagram', 'tiktok', 'google', 'shopify', 'amazon', 'reddit', 'etsy', 'linkedin', 'stripe', 'slack'];
   for (const p of expected) {
     assert.ok(PROVIDERS[p], `missing provider: ${p}`);
   }
 });
 
-test('ACTIVE_PLATFORMS contains exactly the 9 fast-open providers (no Shopify)', () => {
+test('ACTIVE_PLATFORMS contains exactly the 10 fast-open providers (no Shopify)', () => {
   // Shopify is intentionally OMITTED — App Store §2.3.1 forbids the
   // localhost-listener fast-open path. Shopify install routes through
   // the merlin:// custom protocol + shopify-handoff binary action
@@ -69,7 +69,9 @@ test('ACTIVE_PLATFORMS contains exactly the 9 fast-open providers (no Shopify)',
   // include shopify". Keep both pins; they catch the regression at
   // different layers (this one fails on count drift, the other fails
   // on a specific 'shopify' add-back).
-  const expected = ['meta', 'tiktok', 'google', 'amazon', 'reddit', 'etsy', 'linkedin', 'stripe', 'slack'];
+  // meta_instagram (2026-12-08): the opt-in Connect Instagram creators
+  // consent on the same Meta app; see PROVIDERS.meta_instagram.
+  const expected = ['meta', 'meta_instagram', 'tiktok', 'google', 'amazon', 'reddit', 'etsy', 'linkedin', 'stripe', 'slack'];
   assert.deepStrictEqual([...ACTIVE_PLATFORMS].sort(), expected.sort());
 });
 
@@ -408,6 +410,7 @@ test('REGRESSION 2026-05-09: ExtraParams keys match between oauth-provider-confi
   // Map fast-open provider key → Go factory function name.
   const goFactoryName = {
     meta: 'getMetaOAuth',
+    meta_instagram: 'getMetaInstagramCreatorsOAuth',
     tiktok: 'getTiktokOAuth',
     google: 'getGoogleOAuth',
     shopify: 'getShopifyOAuth',
@@ -534,6 +537,7 @@ test('REGRESSION 2026-05-09: COMPREHENSIVE parity (clientId, authUrl, usesPKCE, 
   // shopify_handoff.go-specific tests.
   const goFactoryName = {
     meta: 'getMetaOAuth',
+    meta_instagram: 'getMetaInstagramCreatorsOAuth',
     tiktok: 'getTiktokOAuth',
     google: 'getGoogleOAuth',
     amazon: 'getAmazonOAuth',
