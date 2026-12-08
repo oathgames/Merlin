@@ -323,6 +323,8 @@ test('the account-inventory reads are reachable through meta_audit', () => {
     'resolve-instagram-post': 'meta-resolve-instagram-post',
     // Advertisable apps for an app install push (2026-12-06, meta_list_apps.go).
     'list-apps':         'meta-list-apps',
+    // Approved creator partners + advertisable creator media (2026-12-08).
+    'partnership-eligible': 'meta-partnership-eligible',
   };
   for (const [action, engine] of Object.entries(expected)) {
     assert.ok(META_AUDIT_ENUM.includes(action),
@@ -1436,6 +1438,90 @@ for (const [toolName, extra] of [
       'a non-numeric per-ad partner id must be refused at the boundary');
   });
 }
+
+// ── 5h. creator-owned post partnership (2026-12-08) ──
+//
+// creatorOwnedPost / partnershipAdCode (Command and BulkAd, autocmo-core
+// meta_partner_creator_post.go) must survive REAL zod parsing on both bulk
+// surfaces and the single push, the push must stay spend-carded, and the
+// partnership-eligible read must reach meta-partnership-eligible without a card.
+for (const [toolName, extra] of [
+  ['meta_ads', { action: 'bulk-push' }],
+  ['meta_launch_test_batch', {}],
+]) {
+  test(`${toolName}: creator-owned post fields survive real zod parsing into --cmd`, async () => {
+    const { z } = require('zod');
+    const t = realTool(toolName);
+    const input = {
+      brand: 'forever21', ...extra, campaignId: '120242062565040269', sharedAdSet: true, adSetName: '12082026_Batch_Partnership', dailyBudget: 50,
+      creatorOwnedPost: true,
+      ads: [
+        { instagramMediaId: '17900000000000777', instagramMediaType: 'video', name: 'Creator1_Reel', creatorOwnedPost: true, partnerInstagramUserId: '17841403377736209' },
+        { partnershipAdCode: 'AQB-code_x', instagramMediaType: 'video', name: 'Creator2_Reel', partnerInstagramUserId: '17841400000000002' },
+        { instagramMediaId: '17900000000000778', name: 'Brand_IGPost' },
+      ],
+    };
+    const parsed = z.object(t.schema).parse(input);
+    assert.equal(parsed.ads[0].creatorOwnedPost, true, 'zod stripped per-ad creatorOwnedPost');
+    assert.equal(parsed.ads[1].partnershipAdCode, 'AQB-code_x', 'zod stripped per-ad partnershipAdCode');
+    execFileCalls.length = 0;
+    await t.handler(parsed);
+    const cmd = lastCmd();
+    assert.equal(cmd.action, 'meta-bulk-push');
+    assert.equal(cmd.creatorOwnedPost, true, 'push-level creatorOwnedPost must reach Command.CreatorOwnedPost');
+    assert.equal(cmd.ads[0].creatorOwnedPost, true, 'per-ad creatorOwnedPost must reach BulkAd.CreatorOwnedPost');
+    assert.equal(cmd.ads[1].partnershipAdCode, 'AQB-code_x', 'per-ad partnershipAdCode must reach BulkAd.PartnershipAdCode');
+    assert.ok(!('creatorOwnedPost' in cmd.ads[2]) && !('partnershipAdCode' in cmd.ads[2]),
+      'an ad without the opt-in must carry neither key, so the brand path is unchanged');
+  });
+}
+
+test('meta_launch_test_ad: creator-owned post fields survive real zod parsing into --cmd', async () => {
+  const { z } = require('zod');
+  const t = realTool('meta_launch_test_ad');
+  const parsed = z.object(t.schema).parse({
+    brand: 'forever21', partnershipAdCode: 'AQB-code_y', partnerInstagramUserId: '17841403377736209',
+    adName: 'Creator_Reel', adSetName: '12082026_Batch_Partnership', dailyBudget: 5, adLink: 'https://www.forever21.com',
+  });
+  execFileCalls.length = 0;
+  await t.handler(parsed);
+  const cmd = lastCmd();
+  assert.equal(cmd.action, 'meta-push', 'an ad-code push must not be refused as a missing creative');
+  assert.equal(cmd.partnershipAdCode, 'AQB-code_y', 'partnershipAdCode must reach Command.PartnershipAdCode');
+});
+
+test('meta_audit partnership-eligible routes to meta-partnership-eligible with its params', async () => {
+  const { z } = require('zod');
+  const t = realTool('meta_audit');
+  const parsed = z.object(t.schema).parse({
+    brand: 'forever21', action: 'partnership-eligible', partnerInstagramUserId: '17841403377736209',
+    instagramPostUrl: 'https://www.instagram.com/reel/DdrRKFakQ4N/', limit: 25,
+  });
+  execFileCalls.length = 0;
+  await t.handler(parsed);
+  const cmd = lastCmd();
+  assert.equal(cmd.action, 'meta-partnership-eligible');
+  assert.equal(cmd.partnerInstagramUserId, '17841403377736209', 'zod stripped partnerInstagramUserId on meta_audit');
+  assert.equal(cmd.instagramPostUrl, 'https://www.instagram.com/reel/DdrRKFakQ4N/');
+  assert.equal(cmd.limit, 25);
+  const coded = z.object(t.schema).parse({ brand: 'forever21', action: 'partnership-eligible', partnershipAdCode: 'AQB-code_z' });
+  assert.equal(coded.partnershipAdCode, 'AQB-code_z', 'zod stripped partnershipAdCode on meta_audit');
+  assert.throws(() => z.object(t.schema).parse({ brand: 'forever21', action: 'partnership-eligible', partnerInstagramUserId: 'gianna' }),
+    'a non-numeric creator id must be refused at the boundary');
+});
+
+test('partnership-eligible is a read and a creator-owned post push still cards as spend', () => {
+  const policy = require('./mcp-approval-policy');
+  const read = policy.resolveMerlinAction('mcp__merlin__meta_audit', { action: 'partnership-eligible', brand: 'forever21' }).effectiveAction;
+  assert.ok(!policy.SPEND_ACTIONS.has(read) && !policy.CARDED_DESTRUCTIVE_ACTIONS.has(read),
+    `meta_audit partnership-eligible resolved to "${read}", which cards; it is a GET-only read`);
+  const push = { sharedAdSet: true, adSetName: 'S', creatorOwnedPost: true, ads: [{ partnershipAdCode: 'c', partnerInstagramUserId: '1', name: 'n' }] };
+  const legacy = policy.resolveMerlinAction('mcp__merlin__meta_ads', { action: 'bulk-push', ...push }).effectiveAction;
+  const intent = policy.resolveMerlinAction('mcp__merlin__meta_launch_test_batch', push).effectiveAction;
+  for (const a of [legacy, intent]) {
+    assert.ok(policy.SPEND_ACTIONS.has(a), `a creator-owned post push resolved to "${a}", which is not carded as spend`);
+  }
+});
 
 // ── 6. Extraction sanity ─────────────────────────────────────────────
 
