@@ -63,6 +63,7 @@ const INSTAGRAM_MEDIA_TYPE_DESC = 'Type of the existing Instagram post: image, v
 const PARTNER_SCOPE_DESC = ' Where it applies: on bulk-push uploaded images or video the creator is the primary identity and the brand page / Instagram are the sponsor. '
   + 'On an existing Instagram post (instagramPostUrl / instagramMediaId, push or bulk-push) the brand stays the identity and the creator is named as the partner. '
   + 'Refused with a Facebook postId or reuseAdId, and single push refuses partner fields outside the Instagram post path. '
+  + 'With creatorOwnedPost:true (or partnershipAdCode) a post the CREATOR owns runs with the creator as identity and the brand as sponsor. '
   + "The creator must have approved the brand's partnership ad permission. The engine reads the creative back and creates no ad if Meta did not store the partnership.";
 const PARTNER_PAGE_ID_DESC = "Partnership ad (Meta's Paid partnership label): numeric Facebook Page id of the CREATOR partner, never the brand's own page. "
   + 'Optional when partnerInstagramUserId is given; a creator with no Page is delivered on Instagram only.' + PARTNER_SCOPE_DESC;
@@ -73,6 +74,15 @@ const PARTNER_AD_FORMAT_DESC = 'Partnership ad: branded_content.ad_format. 1 = s
 const BULK_AD_PARTNER_DESC = 'Per-ad partner, existing Instagram post ads only (instagramPostUrl / instagramMediaId): overrides the push-level partner for this ad; '
   + 'refused on any other ad. ';
 const PARTNER_ID_MSG = 'partner ids must be numeric Meta ids';
+// Creator-owned post partnership (2026-12-08, autocmo-core
+// meta_partner_creator_post.go). Keys equal the Go json tags creatorOwnedPost
+// / partnershipAdCode on Command and BulkAd (Rule 23).
+const CREATOR_OWNED_POST_DESC = "Opt in to run a post the CREATOR owns (instagramMediaId / instagramPostUrl of the creator's post, or partnershipAdCode) as a partnership ad: "
+  + 'the creator is the identity, the brand page and brand Instagram are the sponsor. Requires partnerInstagramUserId (the creator). '
+  + 'Without this flag a post owned by another account is refused. The engine reads the creative back and deletes it, creating no ad, unless Meta stored exactly that shape. '
+  + 'Find eligible creator media with meta_audit partnership-eligible.';
+const PARTNERSHIP_AD_CODE_DESC = "Partnership ad code the creator generated for their post (Instagram: Partnership ad code). Runs the creator's post as a partnership ad "
+  + 'without a media id; implies creatorOwnedPost. Requires partnerInstagramUserId. Never pass with instagramMediaId or instagramPostUrl. Treat the code like a secret: do not echo it.';
 
 // App install pushes (2026-12-06, autocmo-core meta_app_promotion.go). Read by
 // Command.AppID / Command.AppStoreURL; the spellings appId / appStoreUrl are
@@ -327,11 +337,13 @@ function buildMetaIntentTools({ tool, z, ctx, defineTool, runBinary, validateBud
       partnerPageId: z.string().regex(META_NUMERIC_ID, PARTNER_ID_MSG).optional().describe('Instagram post ads only. ' + PARTNER_PAGE_ID_DESC),
       partnerInstagramUserId: z.string().regex(META_NUMERIC_ID, PARTNER_ID_MSG).optional().describe('Instagram post ads only. ' + PARTNER_IG_USER_ID_DESC),
       partnerAdFormat: z.number().int().optional().describe('Instagram post ads only. ' + PARTNER_AD_FORMAT_DESC),
+      creatorOwnedPost: z.boolean().optional().describe(CREATOR_OWNED_POST_DESC),
+      partnershipAdCode: z.string().optional().describe(PARTNERSHIP_AD_CODE_DESC),
     },
     handler: async (args) => {
       const budgetErr = guardBudget(args);
       if (budgetErr) return budgetErr;
-      const igPost = !!(args.instagramPostUrl || args.instagramMediaId);
+      const igPost = !!(args.instagramPostUrl || args.instagramMediaId || args.partnershipAdCode);
       if (!args.adImagePath && !args.adVideoPath && !args.postId && !args.carouselCards && !igPost) {
         return validationEnvelope('Provide adImagePath, adVideoPath, postId, instagramPostUrl, instagramMediaId, or carouselCards. One is required.');
       }
@@ -414,6 +426,10 @@ function buildMetaIntentTools({ tool, z, ctx, defineTool, runBinary, validateBud
         partnerPageId: z.string().regex(META_NUMERIC_ID, PARTNER_ID_MSG).optional().describe(BULK_AD_PARTNER_DESC + PARTNER_PAGE_ID_DESC),
         partnerInstagramUserId: z.string().regex(META_NUMERIC_ID, PARTNER_ID_MSG).optional().describe(BULK_AD_PARTNER_DESC + PARTNER_IG_USER_ID_DESC),
         partnerAdFormat: z.number().int().optional().describe(BULK_AD_PARTNER_DESC + PARTNER_AD_FORMAT_DESC),
+        // Creator-owned post partnership (BulkAd CreatorOwnedPost /
+        // PartnershipAdCode, meta_partner_creator_post.go).
+        creatorOwnedPost: z.boolean().optional().describe(CREATOR_OWNED_POST_DESC),
+        partnershipAdCode: z.string().optional().describe(PARTNERSHIP_AD_CODE_DESC),
       })).describe('Array of ads (up to 50). An ad with instagramPostUrl (post or Reel link, or bare shortcode) or instagramMediaId (numeric Graph media id) runs that EXISTING organic Instagram post as the ad, keeping its likes and comments; it needs an explicit name, sharedAdSet:true and targetAdSetId or adSetName, and carries no imagePath/videoPath/postId. Each ad accepts an optional `name`, the explicit ad name in Ads Manager. Omit it and the ad is auto-named, which makes a batch reusing several distinct posts impossible to tell apart in reporting. `description` is the third Meta copy slot (under the headline), separate copy from `headline`: an offer or spec line. It falls back to the batch-wide adDescription, then to each creative shape\'s historical default.'),
       campaignId: z.string().optional().describe('Target campaign ID. When set, all ads land in this exact campaign. Wins over campaignName.'),
       campaignName: z.string().optional().describe('Target campaign name, looked up via metaFindCampaign. Fails if not found rather than auto-creating, so the user knows their pick wasn\'t honored. Pass createCampaignIfMissing:true to create it instead. Use campaignId for stricter routing.'),
@@ -430,6 +446,7 @@ function buildMetaIntentTools({ tool, z, ctx, defineTool, runBinary, validateBud
       partnerPageId: z.string().optional().describe(PARTNER_PAGE_ID_DESC),
       partnerInstagramUserId: z.string().optional().describe(PARTNER_IG_USER_ID_DESC),
       partnerAdFormat: z.number().int().optional().describe(PARTNER_AD_FORMAT_DESC),
+      creatorOwnedPost: z.boolean().optional().describe(CREATOR_OWNED_POST_DESC),
       campaignDailyBudget: z.number().optional().describe('Campaign-level daily budget in DOLLARS. Read only under campaignBudgetMode \'cbo\', where it is the real spend governor and is validated against maxDailyAdBudget - an over-cap value is refused, never silently clamped.'),
       // REGRESSION GUARD (2026-10-08, bulkpush-shared-adset-budget, Rules 1 + 23 + 25):
       // the top-level budget was never declared here, so zod stripped it and a
@@ -1653,4 +1670,4 @@ function buildMetaIntentTools({ tool, z, ctx, defineTool, runBinary, validateBud
   return tools;
 }
 
-module.exports = { buildMetaIntentTools, META_NUMERIC_ID, BULK_AD_VIDEO_ID_DESC, BULK_AD_REUSE_AD_ID_DESC, SPEND_GUARD_FORCE_DESC, IG_MEDIA_ID_MSG, INSTAGRAM_MEDIA_TYPES, INSTAGRAM_MEDIA_TYPE_DESC, BULK_PUSH_APP_ID_DESC, BULK_PUSH_APP_STORE_URL_DESC, APP_STORE_URL_RE, APP_STORE_URL_MSG, PARTNER_PAGE_ID_DESC, PARTNER_IG_USER_ID_DESC, PARTNER_AD_FORMAT_DESC, BULK_AD_PARTNER_DESC, PARTNER_ID_MSG };
+module.exports = { buildMetaIntentTools, META_NUMERIC_ID, BULK_AD_VIDEO_ID_DESC, BULK_AD_REUSE_AD_ID_DESC, SPEND_GUARD_FORCE_DESC, IG_MEDIA_ID_MSG, INSTAGRAM_MEDIA_TYPES, INSTAGRAM_MEDIA_TYPE_DESC, BULK_PUSH_APP_ID_DESC, BULK_PUSH_APP_STORE_URL_DESC, APP_STORE_URL_RE, APP_STORE_URL_MSG, PARTNER_PAGE_ID_DESC, PARTNER_IG_USER_ID_DESC, PARTNER_AD_FORMAT_DESC, BULK_AD_PARTNER_DESC, PARTNER_ID_MSG, CREATOR_OWNED_POST_DESC, PARTNERSHIP_AD_CODE_DESC };
