@@ -160,13 +160,16 @@ const byName = (n) => {
 // meta_app_promotion.go). Without them zod strips the app fields and the push
 // silently ships as a web ad; spellings pinned by
 // TestMetaBulkPushWireTagsMatchMCPSchema in autocmo-core.
-const BULK_PUSH_COMMAND_KEYS = ['createCampaignIfMissing', 'sharedAdSet', 'adSetName', 'adDescription', 'ctaType', 'targetAdSetId', 'publishPageId', 'publishInstagramId', 'dailyBudget', 'appId', 'appStoreUrl'];
+// partnerPageId / partnerInstagramUserId / partnerAdFormat (2026-12-08):
+// partnership ads; partnerAdFormat was read by Command.PartnerAdFormat and
+// declared nowhere, and the per-ad trio was stripped from ads[] items.
+const BULK_PUSH_COMMAND_KEYS = ['createCampaignIfMissing', 'sharedAdSet', 'adSetName', 'adDescription', 'ctaType', 'targetAdSetId', 'publishPageId', 'publishInstagramId', 'dailyBudget', 'appId', 'appStoreUrl', 'partnerPageId', 'partnerInstagramUserId', 'partnerAdFormat'];
 // videoId / reuseAdId (2026-09-29): read by runMetaBulkPush for months (pre-
 // uploaded video, winner-creative reuse) and declared on neither surface.
 // Section 4 below now derives this contract from the Go struct itself.
 // instagramMediaId / instagramPostUrl added 2026-09-24 with the Instagram
 // existing-post path (autocmo-core/meta_instagram_post.go, BulkAd in main.go).
-const BULK_AD_KEYS = ['imagePath', 'videoPath', 'headline', 'body', 'description', 'link', 'dailyBudget', 'hookStyle', 'postId', 'name', 'verticalImagePath', 'portraitImagePath', 'videoId', 'reuseAdId', 'instagramMediaId', 'instagramPostUrl', 'instagramMediaType'];
+const BULK_AD_KEYS = ['imagePath', 'videoPath', 'headline', 'body', 'description', 'link', 'dailyBudget', 'hookStyle', 'postId', 'name', 'verticalImagePath', 'portraitImagePath', 'videoId', 'reuseAdId', 'instagramMediaId', 'instagramPostUrl', 'instagramMediaType', 'partnerPageId', 'partnerInstagramUserId', 'partnerAdFormat'];
 
 // Both surfaces reach the identical 'meta-bulk-push' engine action, so both
 // must declare the identical param set. meta_ads is the legacy multiplexer;

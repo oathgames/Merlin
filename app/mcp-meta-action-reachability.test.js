@@ -1400,6 +1400,43 @@ test('coercedBooleanFlag mirrors coerceArgsToSchema on a real z.boolean() field'
   }
 });
 
+// ── 5g. per-ad partner fields survive REAL zod parsing (2026-12-08) ──
+//
+// REGRESSION GUARD (2026-12-08, partner-existing-post review): ads[] items were
+// a plain z.object without partnerPageId / partnerInstagramUserId /
+// partnerAdFormat, so real zod stripped them and a per-ad partnership request
+// on an existing Instagram post silently ran as a plain brand ad. Parse with
+// the real schema, then drive the handler, and assert the engine payload.
+for (const [toolName, extra] of [
+  ['meta_ads', { action: 'bulk-push' }],
+  ['meta_launch_test_batch', {}],
+]) {
+  test(`${toolName}: per-ad partner fields survive real zod parsing into --cmd`, async () => {
+    const { z } = require('zod');
+    const t = realTool(toolName);
+    const input = {
+      brand: 'acme', ...extra, sharedAdSet: true, targetAdSetId: '120248547212380637', partnerAdFormat: 3,
+      ads: [
+        { instagramMediaId: '17900000000000777', name: 'Logan_IGPost', partnerPageId: '191192204066715', partnerInstagramUserId: '17841400636817711', partnerAdFormat: 1 },
+        { instagramMediaId: '17900000000000778', name: 'Plain_IGPost' },
+      ],
+    };
+    const parsed = z.object(t.schema).parse(input);
+    assert.equal(parsed.ads[0].partnerPageId, '191192204066715', 'zod stripped per-ad partnerPageId');
+    execFileCalls.length = 0;
+    await t.handler(parsed);
+    const cmd = lastCmd();
+    assert.equal(cmd.action, 'meta-bulk-push');
+    assert.equal(cmd.ads[0].partnerPageId, '191192204066715', 'per-ad partnerPageId must reach BulkAd.PartnerPageID');
+    assert.equal(cmd.ads[0].partnerInstagramUserId, '17841400636817711', 'per-ad partnerInstagramUserId must reach BulkAd');
+    assert.equal(cmd.ads[0].partnerAdFormat, 1, 'per-ad partnerAdFormat must reach BulkAd.PartnerAdFormat');
+    assert.equal(cmd.partnerAdFormat, 3, 'push-level partnerAdFormat must reach Command.PartnerAdFormat');
+    assert.ok(!('partnerPageId' in cmd.ads[1]), 'an ad without a partner must carry no partner key');
+    assert.throws(() => z.object(t.schema).parse({ ...input, ads: [{ instagramMediaId: '1', name: 'n', partnerPageId: 'logan' }] }),
+      'a non-numeric per-ad partner id must be refused at the boundary');
+  });
+}
+
 // ── 6. Extraction sanity ─────────────────────────────────────────────
 
 test('extraction found enough to be trustworthy', { skip: SKIP_NO_ENGINE }, () => {
