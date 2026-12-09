@@ -297,6 +297,7 @@ Every action is a GET; nothing is created, changed, or spent. Pass `brand`; the 
 | `keywords-add` | `adGroupId`, `keywords` (strings or `{text, matchType, finalUrl}`), `matchType`, `finalUrl`. Preview first; approval card. |
 | `keyword-status` | `adGroupId`, `criterionIds` or `keywords`, `status` PAUSED or ENABLED (never removes). Approval card. |
 | `pmax-search-themes` | `campaignId` alone lists; add `themes` to `assetGroupId` or `allAssetGroups`. Approval card. |
+| `rename-campaigns` | `campaignRenames: [{campaignId, name}]` (max 100, names max 256 chars, unique in the account). Previews without `approved`; one batched rename, verified by read-back. Approval card. |
 
 **Connect:** `platform_login({platform: "google", brand})` — OAuth, token + customer ID saved automatically.
 

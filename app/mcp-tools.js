@@ -1716,7 +1716,10 @@ function buildTools(tool, z, ctx) {
       + 'Without approved it previews the campaign status, which ads would be copied or skipped, and whether it can serve right away. In an ENABLED campaign with copied ads it can start spending as soon as it is created; shows an approval card), '
       + 'keywords-add (add keywords to one adGroupId in one batch: keywords as plain strings or {text, matchType, finalUrl} objects, default matchType for plain strings, optional default finalUrl; skips keywords already in the ad group. Without approved it only previews. New keywords in a live ad group can start spend; shows an approval card), '
       + 'keyword-status (pause or enable existing keywords in one adGroupId: criterionIds or keywords, status PAUSED or ENABLED; never removes a keyword. Without approved it only previews. Enabling can start spend; shows an approval card), '
-      + 'pmax-search-themes (Performance Max search themes: campaignId alone lists each asset group\'s themes; add themes to assetGroupId or allAssetGroups=true, up to 25 per asset group, skipping duplicates. Without approved it only previews; shows an approval card).',
+      + 'pmax-search-themes (Performance Max search themes: campaignId alone lists each asset group\'s themes; add themes to assetGroupId or allAssetGroups=true, up to 25 per asset group, skipping duplicates. Without approved it only previews; shows an approval card), '
+      + 'rename-campaigns (rename campaigns in one batch: campaignRenames = [{campaignId, name}], up to 100, names trimmed, max 256 characters, no line breaks. '
+      + 'Refuses missing or removed campaigns, duplicate ids or names in the request, and names another campaign in the account already uses; skips campaigns that already have the name. '
+      + 'Without approved it only previews the from/to table; with approved it renames in one request and reads every name back. No spend change; shows an approval card).',
     destructive: true,
     idempotent: true,
     costImpact: 'spend',
@@ -1724,7 +1727,7 @@ function buildTools(tool, z, ctx) {
     concurrency: { platform: 'google' },
     preview: false,
     input: {
-      action: z.enum(['push', 'insights', 'kill', 'duplicate', 'setup', 'status', 'demandgen-push', 'activate', 'video-insights', 'budget-status', 'budget', 'brand-exclusion-preview', 'brand-exclusion', 'search-create', 'audiences', 'exclude-audience', 'keywords-list', 'adgroup-create', 'keywords-add', 'keyword-status', 'pmax-search-themes']).describe('Operation'),
+      action: z.enum(['push', 'insights', 'kill', 'duplicate', 'setup', 'status', 'demandgen-push', 'activate', 'video-insights', 'budget-status', 'budget', 'brand-exclusion-preview', 'brand-exclusion', 'search-create', 'audiences', 'exclude-audience', 'keywords-list', 'adgroup-create', 'keywords-add', 'keyword-status', 'pmax-search-themes', 'rename-campaigns']).describe('Operation'),
       brand: brandSchema,
       adId: z.string().optional(),
       campaignId: z.string().optional(),
@@ -1764,6 +1767,12 @@ function buildTools(tool, z, ctx) {
       brandEntityIds: z.array(z.string()).optional().describe('brand-exclusion: brand entity ids from the preview\'s suggestions; required when the preview says needsBrandChoice'),
       brandListName: z.string().optional().describe('brand-exclusion: brand list name to create or reuse, default "Brand Exclusions"'),
       campaignIds: z.array(z.string()).optional().describe('brand-exclusion: Performance Max campaign ids to attach to; omit for every non-removed PMax campaign. exclude-audience: required, the SEARCH / DISPLAY or DEMAND_GEN campaign ids to exclude userListId from'),
+      // Campaign rename (engine google-ads-rename-campaigns,
+      // googleads_rename.go). Keys match the Go CampaignRename json tags.
+      campaignRenames: z.array(z.object({
+        campaignId: z.string().describe('Numeric Google Ads campaign id'),
+        name: z.string().describe('New campaign name (trimmed; max 256 characters; must not be used by another campaign)'),
+      })).optional().describe('rename-campaigns: required, one {campaignId, name} per campaign to rename'),
       // AI Max for Search (engine google-ads-search-create). Keys match the
       // engine Command json tags verbatim; campaignName, adSetName, dailyBudget,
       // adLink, geoTargetConstants and the brand* keys above are shared.
@@ -1802,7 +1811,7 @@ function buildTools(tool, z, ctx) {
       // Go Command json tags; see TestExcludeAudience_WireTags.
       userListId: z.string().optional().describe('exclude-audience: numeric user list id to exclude (from the audiences action), e.g. a Customer Match purchaser list'),
       excludeUserListIds: z.array(z.string()).optional().describe('search-create: numeric user list ids to exclude from the new campaign as negative audiences. demandgen-push: user list ids excluded on the ad group (new or existing), verified on read-back'),
-      approved: z.boolean().optional().describe('Approval flag for activate, budget, brand-exclusion, exclude-audience, adgroup-create, keywords-add, keyword-status and pmax-search-themes. Set by the Electron approval card on user click; without it those actions only preview and write nothing. Do not set true unless the user explicitly approved the change.'),
+      approved: z.boolean().optional().describe('Approval flag for activate, budget, brand-exclusion, exclude-audience, adgroup-create, keywords-add, keyword-status, pmax-search-themes and rename-campaigns. Set by the Electron approval card on user click; without it those actions only preview and write nothing. Do not set true unless the user explicitly approved the change.'),
       force: z.boolean().optional().describe(SPEND_GUARD_FORCE_DESC),
     },
     // Handler does NOT auto-set args.approved; the approval card does.
