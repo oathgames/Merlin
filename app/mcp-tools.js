@@ -1978,13 +1978,15 @@ function buildTools(tool, z, ctx) {
   // exact missing-field message):
   //   templates-list           — no extra args
   //   template-get             — templateId
-  //   template-create          — templateName, htmlContent
-  //   template-update          — templateId, plus templateName and/or htmlContent
+  //   template-create          — templateName, htmlContent, optional transactional
+  //   template-update          — templateId, plus templateName and/or htmlContent,
+  //                              optional transactional
   //   template-delete          — templateId
   //   templates-bulk-upload    — brand (REQUIRED — directory must be inside
   //                              assets/brands/<brand>/), dir, optional
   //                              nameTemplate ("POG / 01-welcome / {basename}"),
-  //                              optional applyTokens (default true)
+  //                              optional applyTokens (default true),
+  //                              optional transactionalFiles (exact names)
   //   image-upload             brand (REQUIRED - directory must be inside
   //                              assets/brands/<brand>/), dir, optional
   //                              templateName to upload ONE named file rather
@@ -2000,7 +2002,9 @@ function buildTools(tool, z, ctx) {
   //   flow-create              — flowBody {name, trigger:{type,...}, steps:[{type,...}]}
   //                              CAN-SPAM gate runs BEFORE HTTP — refused if violated.
   //   flow-update-status       — flowId, status (draft|manual|live)
-  //   flow-set-message-template — flowActionId, templateId, optional messageName.
+  //   flow-set-message-template — flowActionId, templateId, optional messageName,
+  //                              optional transactional. The stored template is
+  //                              read and refused if its opt-out cannot work.
   //                              Repoints one flow
   //                              email step at a template in the template
   //                              library. This is the ONLY way to change a live
@@ -2135,6 +2139,8 @@ function buildTools(tool, z, ctx) {
       dir: z.string().optional().describe('Directory of files for bulk-upload (.html) or image-upload (.png/.jpg/.gif/.webp). Must be inside assets/brands/<brand>/. For image-upload, files upload in filename order, so a 01_/02_/03_ prefix round-trips as the flow order.'),
       nameTemplate: z.string().optional().describe('Format string for bulk-upload, e.g. "POG / 01-welcome / {basename}". {basename} = filename without extension.'),
       applyTokens: z.boolean().optional().describe('Translate generic placeholders ({{UNSUB_URL}}, {{ FIRST_NAME }}, {{COMPANY_NAME}}, …) into Klaviyo Django tags. Default true for bulk-upload, false for single template-create/update.'),
+      transactional: z.boolean().optional().describe('template-create / template-update / flow-set-message-template only. Default false. Set true ONLY when the user says this email is transactional (receipt, password reset) and it has no unsubscribe tag: it waives just the missing-unsubscribe refusal, never a broken tag. Pass it again on every update. Never set it to get a marketing email past the refusal. On flow-set-message-template it also needs the message to be marked transactional in Klaviyo. Not for flow-create, flows-bulk-import or templates-bulk-upload.'),
+      transactionalFiles: z.array(z.string()).optional().describe('templates-bulk-upload only. Exact file names in dir (with extension) the user confirmed are transactional and may have no unsubscribe tag. Any name that matches no file stops the upload before anything is sent.'),
       // Flow fields (used by flow-* + flows-bulk-import actions, AND flow-performance / flow-message-performance)
       flowId: z.string().optional().describe('Klaviyo flow ID. Required for flow-get/update-status/delete and flow-message-performance; optional for flow-performance (when omitted, returns ALL flows).'),
       flowActionId: z.string().optional().describe('Klaviyo flow ACTION id — one send-email step inside a flow (e.g. 111531895). Required for flow-set-message-template. Get it from flow-get: definition.actions[].id. The action must be type "send-email"; anything else is refused.'),
