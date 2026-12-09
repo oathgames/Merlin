@@ -201,6 +201,11 @@ const CARDED_DESTRUCTIVE_ACTIONS = Object.freeze(new Set([
   // but carded; the engine refuses it without approved:true and applies the
   // master spend pause like keywords-add.
   'pmax-search-themes',
+  // google_ads campaign rename (engine google-ads-rename-campaigns). Moves no
+  // dollars, but renames live campaigns that reporting, naming conventions
+  // and other tools key on, so a human looks first. The engine previews
+  // without approved:true and calls requireApproval before the write.
+  'rename-campaigns',
   // Google Tag Manager writes. These do not move ad dollars, so they are
   // costImpact 'api' and would otherwise land on the catch-all
   // auto-approve at step 4 — the same fallthrough that let Mailchimp

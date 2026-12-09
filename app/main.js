@@ -2962,6 +2962,7 @@ function translateTool(toolName, input) {
       'google-ads-adgroup-create':     { label: 'Create a new ad group in a Google Search campaign', cost: 'Can start spend: in a live campaign, an ad group with copied ads starts serving as soon as it is created' },
       'google-ads-keyword-status':     { label: 'Pause or turn on keywords in a Google Ads ad group', cost: 'Turning keywords on can start spend; pausing stops them matching searches' },
       'google-ads-pmax-search-themes': { label: 'Add search themes to a Google Performance Max campaign', cost: 'No new budget. Changes which searches the live campaign can show ads on' },
+      'google-ads-rename-campaigns':   { label: 'Rename Google Ads campaigns', cost: 'No spend change. Only the campaign names change' },
       'merchant-sync-shopify':       { label: 'Push your Shopify catalog to Google Merchant Center', cost: 'No ad spend — updates the product feed your Google Shopping ads serve from' },
       // Permanent marketing-asset deletes. The engine refuses each of these
       // without the approved flag (merlin-core PR #387); the card is the
@@ -3018,6 +3019,10 @@ function translateTool(toolName, input) {
     }
     if (input.action === 'pmax-search-themes') {
       return { label: 'Add search themes to a Google Performance Max campaign', cost: 'No new budget. Changes which searches the live campaign can show ads on' };
+    }
+    if (input.action === 'rename-campaigns') {
+      const n = Array.isArray(input.campaignRenames) ? input.campaignRenames.length : 0;
+      return { label: n === 1 ? 'Rename a Google Ads campaign' : `Rename ${n || 'these'} Google Ads campaigns`, cost: 'No spend change. Only the campaign names change' };
     }
   }
 

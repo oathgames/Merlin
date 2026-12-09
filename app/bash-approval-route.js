@@ -211,6 +211,9 @@ const BASH_CARDED_DESTRUCTIVE = new Set([
   // MCP 'pmax-search-themes' (CARDED_DESTRUCTIVE): changes what live PMax
   // asset groups serve on, no new budget.
   'google-ads-pmax-search-themes',
+  // MCP 'rename-campaigns' (CARDED_DESTRUCTIVE): renames live campaigns,
+  // no budget change.
+  'google-ads-rename-campaigns',
   'google-analytics-create-key-event', 'google-analytics-archive-key-event',
   'google-analytics-create-custom-dimension', 'google-analytics-create-custom-metric',
   'google-analytics-create-audience', 'google-analytics-update-property-settings',
