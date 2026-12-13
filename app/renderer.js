@@ -7300,6 +7300,51 @@ function showMetaApiKeyModal(activeBrand) {
       // or a raw vault/fs message. friendlyError has a dedicated Command-failed
       // branch — route through it so the modal never shows the binary command line.
       if (d.error) { showModalError(friendlyError(d.error, 'Meta')); throw new Error('discover'); }
+      if (d.needsAccountChoice) {
+        // Token is saved; the account is not. Ask which one (2026-12, motion).
+        setTimeout(() => showMetaAccountChoiceModal(activeBrand, d.accounts), 0);
+        return;
+      }
+      loadConnections();
+    },
+  });
+}
+
+// REGRESSION GUARD (2026-11-27 lalaandleo / nourishkings, 2026-12 motion,
+// wrong-ad-account-bound): when discovery cannot tell which ad account is this
+// brand's (no name match, several visible), the main process saves NOTHING
+// and returns needsAccountChoice + the visible accounts. Show them and let the
+// user pick; never auto-pick or persist the first one. The pick re-runs
+// discovery pinned to that id, so the page and pixel are ranked against the
+// right account and the engine still refuses an id the token cannot see.
+function showMetaAccountChoiceModal(activeBrand, accounts) {
+  const list = Array.isArray(accounts) ? accounts : [];
+  const body = document.createElement('div');
+  body.appendChild(document.createTextNode(
+    'Merlin found more than one Meta ad account and none is named like this brand, so nothing was saved yet. ' +
+    'Copy the id of this brand\'s ad account from the list and paste it below.'));
+  if (list.length) {
+    const ul = document.createElement('ul');
+    ul.style.margin = '8px 0 0 0';
+    ul.style.paddingLeft = '18px';
+    for (const a of list) {
+      const li = document.createElement('li');
+      li.textContent = `${a.name || '(unnamed)'}: ${a.id}${a.status ? ` (${a.status})` : ''}`;
+      ul.appendChild(li);
+    }
+    body.appendChild(ul);
+  }
+  showModal({
+    title: 'Meta: Which ad account is this brand?',
+    bodyNode: body,
+    inputPlaceholder: 'act_1234567890',
+    confirmLabel: 'Use this account',
+    onConfirm: async (value) => {
+      const id = (value || '').trim();
+      if (!/^(act_)?\d{1,30}$/.test(id)) { showModalError('Paste an ad account id from the list, like act_1234567890'); throw new Error('validation'); }
+      const d = await merlin.discoverMetaIds(activeBrand, id);
+      if (d.error) { showModalError(friendlyError(d.error, 'Meta')); throw new Error('discover'); }
+      if (d.needsAccountChoice) { showModalError('That account could not be confirmed. Pick an id from the list.'); throw new Error('choice'); }
       loadConnections();
     },
   });

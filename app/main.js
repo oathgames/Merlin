@@ -5982,7 +5982,7 @@ ipcMain.handle('run-shopify-handoff', async (_, handoffCode, brandName) => {
 // /me/adaccounts answers it from the token in one call. If the token lacks
 // scope or has no active accounts, the binary returns an empty adAccountId
 // and we surface a scope-hint error.
-ipcMain.handle('discover-meta-ids', async (_, brandName) => {
+ipcMain.handle('discover-meta-ids', async (_, brandName, adAccountIdArg) => {
   try {
     let binaryPath = getBinaryPath();
     const globalConfigPath = path.join(appRoot, '.claude', 'tools', 'merlin-config.json');
@@ -6023,7 +6023,17 @@ ipcMain.handle('discover-meta-ids', async (_, brandName) => {
 
     const { execFile } = require('child_process');
     return await new Promise((resolve) => {
-      const cmd = JSON.stringify({ action: 'meta-discover', brand: brandName || '' });
+      // adAccountId (2026-12, motion): the user's explicit pick after a
+      // needsAccountChoice result. Shape-checked so only an act_/digit id ever
+      // reaches the engine, which still refuses an id the token cannot see.
+      const pinnedAccount = typeof adAccountIdArg === 'string' ? adAccountIdArg.trim() : '';
+      if (pinnedAccount && !/^(act_)?\d{1,30}$/.test(pinnedAccount)) {
+        if (isTmpConfig) { try { fs.unlinkSync(configPath); } catch {} }
+        return resolve({ error: 'That does not look like a Meta ad account id. Use the act_ number shown in the list.' });
+      }
+      const cmdObj = { action: 'meta-discover', brand: brandName || '' };
+      if (pinnedAccount) cmdObj.adAccountId = pinnedAccount;
+      const cmd = JSON.stringify(cmdObj);
       const child = execFile(binaryPath, ['--config', configPath, '--cmd', cmd], {
         timeout: 30000, cwd: appRoot, maxBuffer: 10 * 1024 * 1024,
       }, (err, stdout) => {
@@ -6035,34 +6045,32 @@ ipcMain.handle('discover-meta-ids', async (_, brandName) => {
         try {
           // runMetaDiscover prints JSON at the end of stdout — see meta.go
           // around `jsonData, _ := json.MarshalIndent(result, ...)`.
-          const m = stdout.match(/\{[\s\S]*"adAccountId"[\s\S]*\}/);
-          if (!m) return resolve({ error: 'No ad accounts discovered. Your token may lack ads_management scope.' });
-          const d = JSON.parse(m[0]);
-          if (!d.adAccountId) return resolve({ error: 'No active ad accounts found. Check the token has ads_management permission and access to an active account.' });
+          const d = parseMetaDiscoverOutput(stdout);
+          if (!d) return resolve({ error: 'No ad accounts discovered. Your token may lack ads_management scope.' });
+          // REGRESSION GUARD (2026-11-27 lalaandleo / nourishkings, 2026-12
+          // motion, wrong-ad-account-bound): persist ONLY through
+          // planMetaDiscoverPersist (meta-discover-persist.js). With no brand
+          // match and several visible accounts the engine now selects nothing
+          // (needsAccountChoice); an unmatched guess is refused too. Nothing is
+          // written, and the renderer shows the account list so the user
+          // picks, then this handler re-runs with that adAccountId. Saving the
+          // guess is what bound motion to Revive's account and pixel.
+          //
           // REGRESSION GUARD (2026-08-07): persist each display NAME in
           // lockstep with its id, and write '' rather than skipping when the
-          // name is absent.
-          //
-          // Previously only the three ids were written here. writeBrandTokens
-          // merges via Object.assign over the existing file, so a name already
-          // on disk survives untouched — which means a rediscovery onto a
-          // DIFFERENT account leaves the PREVIOUS brand's names sitting beside
-          // the new brand's ids. Observed live 2026-08-07: after a second
-          // brand's assets were shared and discovery correctly repointed the
-          // config to that brand's ad-account / page / pixel ids, the file
-          // still read the FIRST brand's adAccountName, pageName and
-          // pixelName, because the second brand's config had been seeded by
-          // copying the first's. Every surface rendering those labels would
-          // have shown the wrong brand's account name.
-          //
-          // The `|| ''` is load-bearing: a conditional assign would re-open the
-          // exact hole this closes, letting a stale name outlive its id
-          // whenever discovery resolves an id but not a name. Same reasoning as
-          // the pixel/page selection rules — a wrong-asset label on a Meta
-          // account is expensive and silent.
-          const updates = { metaAdAccountId: d.adAccountId, adAccountName: d.adAccountName || '' };
-          if (d.pageId) { updates.metaPageId = d.pageId; updates.pageName = d.pageName || ''; }
-          if (d.pixelId) { updates.metaPixelId = d.pixelId; updates.pixelName = d.pixelName || ''; }
+          // name is absent. A rediscovery onto a DIFFERENT account used to
+          // leave the PREVIOUS brand's adAccountName / pageName / pixelName
+          // beside the new ids (writeBrandTokens merges via Object.assign).
+          // The planner writes `name || ''` in the same branch as each id;
+          // meta-discover-name-persist.test.js locks that shape.
+          const plan = planMetaDiscoverPersist(d);
+          if (!plan.persist) {
+            if (plan.reason === 'no-account' && !plan.accounts.length) {
+              return resolve({ error: 'No active ad accounts found. Check the token has ads_management permission and access to an active account.' });
+            }
+            return resolve({ needsAccountChoice: true, reason: plan.reason, accounts: plan.accounts });
+          }
+          const updates = plan.updates;
           if (brandName) {
             writeBrandTokens(brandName, updates);
           } else {
@@ -6100,6 +6108,7 @@ ipcMain.handle('discover-meta-ids', async (_, brandName) => {
 // helper makes it a one-liner to add a new key to both lists; the
 // cross-check test in oauth-persist.test.js blocks CI if they drift.
 const { vaultScopeFor, planUniversalKeyMigration, resolveKeyScopes } = require('./universal-key-scope');
+const { parseMetaDiscoverOutput, planMetaDiscoverPersist } = require('./meta-discover-persist');
 
 // persistConfigField is the write half of save-config-field, shared with the
 // verify-then-save tiles (verify-openai-ads-key) so a verified key lands

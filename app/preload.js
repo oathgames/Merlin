@@ -307,7 +307,10 @@ contextBridge.exposeInMainWorld('merlin', {
   // via saveConfigField, this runs the Go binary's meta-discover action to
   // auto-resolve ad account / page / pixel IDs. Normal path is runOAuth —
   // this exists only for users with a pre-existing long-lived token.
-  discoverMetaIds: (brand) => ipcRenderer.invoke('discover-meta-ids', assertBrand(brand)),
+  // Optional adAccountId (2026-12, motion): the user's pick from the account
+  // list returned with needsAccountChoice. Shape-checked here and again in main.
+  discoverMetaIds: (brand, adAccountId) => ipcRenderer.invoke('discover-meta-ids', assertBrand(brand),
+    adAccountId === undefined || adAccountId === null || adAccountId === '' ? '' : assertStr(adAccountId, 40)),
   onConnectionsChanged: (cb) => {
     const handler = () => cb();
     ipcRenderer.on('connections-changed', handler);

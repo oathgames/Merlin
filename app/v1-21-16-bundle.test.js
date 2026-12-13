@@ -188,5 +188,8 @@ test('runMetaLogin accepts *Command and brand-matches pages + ad accounts', { sk
   // the blind-pick-Data[0] form.
   assert.match(src, /brand-swap-picks-wrong-page/, 'runMetaLogin must carry the REGRESSION GUARD anchoring the 2026-05-03 incident');
   assert.match(src, /brandMatches\(p\.Name, brandName\)/, 'runMetaLogin must brand-match page names');
-  assert.match(src, /brandMatches\(a\.Name, brandName\)/, 'runMetaLogin must brand-match ad account names');
+  // Since 2026-12 (motion, wrong-ad-account-bound) the ad-account brand match
+  // lives in the shared fail-closed selector; meta_account_select_test.go
+  // table-tests the match itself.
+  assert.match(src, /metaSelectAdAccount\(candidates, brandName, pinned\)/, 'runMetaLogin must brand-match ad account names through metaSelectAdAccount');
 });

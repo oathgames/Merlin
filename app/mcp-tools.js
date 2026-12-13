@@ -20,6 +20,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { redactOutput } = require('./mcp-redact');
+const { parseMetaDiscoverOutput, planMetaDiscoverPersist, mcpAccountChoiceMessage } = require('./meta-discover-persist');
 const { extractArtifacts } = require('./artifact-parser');
 const envelope = require('./mcp-envelope');
 const errors = require('./mcp-errors');
@@ -1181,28 +1182,36 @@ function buildTools(tool, z, ctx) {
       // ad account, page, and pixel IDs to the brand config. The binary
       // prints these for "Claude to parse and write into config" — but Claude
       // can't write config files (hooks block it). So we do it here.
+      // After discover: persist the discovered ad account, page and pixel
+      // (ids AND display names) to the brand config. The binary prints JSON
+      // for "Claude to parse and write into config", but Claude can't write
+      // config files (hooks block it), so we do it here.
+      //
+      // REGRESSION GUARD (2026-11-27 lalaandleo / nourishkings, 2026-12
+      // motion, wrong-ad-account-bound): persist ONLY through
+      // planMetaDiscoverPersist (meta-discover-persist.js). This path used to
+      // save the engine's first-active guess, which bound motion to Revive's
+      // account and pixel. An unmatched or ambiguous account is refused and
+      // the caller is told which accounts exist and to re-run with adAccountId.
       if (args.action === 'discover' && !result.error && result.text) {
-        try {
-          const jsonMatch = result.text.match(/\{[\s\S]*"adAccountId"[\s\S]*\}/);
-          if (jsonMatch) {
-            const discovered = JSON.parse(jsonMatch[0]);
-            const brandName = args.brand || '';
-            const updates = {};
-            if (discovered.adAccountId) updates.metaAdAccountId = discovered.adAccountId;
-            if (discovered.pageId) updates.metaPageId = discovered.pageId;
-            if (discovered.pixelId) updates.metaPixelId = discovered.pixelId;
-            if (Object.keys(updates).length > 0) {
-              if (brandName) {
-                ctx.writeBrandTokens(brandName, updates);
-              } else {
-                const cfg = ctx.readConfig();
-                Object.assign(cfg, updates);
-                ctx.writeConfig(cfg);
-              }
-            }
+        const discovered = parseMetaDiscoverOutput(result.text);
+        if (discovered) {
+          const plan = planMetaDiscoverPersist(discovered);
+          if (!plan.persist) {
+            return validationEnvelope(mcpAccountChoiceMessage(args.brand || '', plan), { needsAccountChoice: true, accounts: plan.accounts });
           }
-        } catch (e) {
-          console.error('[meta-discover] Failed to auto-save IDs:', e.message);
+          try {
+            const brandName = args.brand || '';
+            if (brandName) {
+              ctx.writeBrandTokens(brandName, plan.updates);
+            } else {
+              const cfg = ctx.readConfig();
+              Object.assign(cfg, plan.updates);
+              ctx.writeConfig(cfg);
+            }
+          } catch (e) {
+            console.error('[meta-discover] Failed to auto-save IDs:', e.message);
+          }
         }
       }
 
