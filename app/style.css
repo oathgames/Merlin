@@ -1791,6 +1791,18 @@ body{transition:padding-right var(--dur-med) var(--ease)}
 .magic-tile.expired{border-color:var(--warn-deep);background:rgba(180,83,9,.08)}
 .magic-tile.expired .tile-name{color:var(--warn)}
 .magic-tile.expired .tile-name::after{content:' · expired';font-size:var(--fs-2xs);opacity:.8}
+.magic-tile.needs-account{border-color:var(--warn-deep);background:rgba(180,83,9,.08)}
+.magic-tile.needs-account .tile-name{color:var(--warn)}
+.magic-tile.needs-account .tile-name::after{content:' · choose account';font-size:var(--fs-2xs);opacity:.8}
+.meta-account-choice-intro{margin:0 0 10px}
+.meta-account-choice-list{display:flex;flex-direction:column;gap:6px;max-height:260px;overflow-y:auto}
+.meta-account-choice{display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:transparent;color:inherit;text-align:left;cursor:pointer}
+.meta-account-choice:hover,.meta-account-choice:focus-visible{border-color:var(--accent)}
+.meta-account-choice[aria-checked="true"]{border-color:var(--accent);background:rgba(127,127,255,.10)}
+.meta-account-choice-name{font-weight:600}
+.meta-account-choice-meta{font-size:var(--fs-2xs);opacity:.75}
+.meta-account-choice-manual{display:flex;flex-direction:column;gap:4px;margin-top:12px;font-size:var(--fs-2xs);opacity:.9}
+.meta-account-choice-relogin{margin-top:12px;padding:0;border:0;background:transparent;color:var(--accent);font-size:var(--fs-2xs);text-decoration:underline;cursor:pointer}
 .magic-tile.needs-brand{
   border-color:rgba(251,191,36,.22);
   background:rgba(251,191,36,.05);

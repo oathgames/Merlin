@@ -5684,6 +5684,23 @@ function takeAccountSelection(parsed) {
   }
   delete parsed.accountSelectionNote;
   delete parsed.accountSelectionVerified;
+  // REGRESSION GUARD (2026-12, motion, phase 2): a Meta login that could not
+  // tell which ad account is this brand's returns needsAccountChoice +
+  // accounts and selects NOTHING. Strip those transient fields (and any
+  // account / page / pixel id) before persisting, set the
+  // metaAccountChoicePending marker so the card shows "choose an ad account",
+  // and hand the choice back so the renderer opens the picker after the
+  // exchange. Before this the login only printed [ACTION NEEDED] and left the
+  // brand with a token and no account, silently. Meta login results are the
+  // only ones carrying metaAccessToken.
+  if ('metaAccessToken' in parsed) {
+    const choice = takeMetaAccountChoice(parsed);
+    if (choice.needsAccountChoice) {
+      out.needsAccountChoice = true;
+      out.accountChoiceReason = choice.accountChoiceReason;
+      out.accounts = choice.accounts;
+    }
+  }
   return out;
 }
 
@@ -5982,7 +5999,7 @@ ipcMain.handle('run-shopify-handoff', async (_, handoffCode, brandName) => {
 // /me/adaccounts answers it from the token in one call. If the token lacks
 // scope or has no active accounts, the binary returns an empty adAccountId
 // and we surface a scope-hint error.
-ipcMain.handle('discover-meta-ids', async (_, brandName) => {
+ipcMain.handle('discover-meta-ids', async (_, brandName, adAccountIdArg) => {
   try {
     let binaryPath = getBinaryPath();
     const globalConfigPath = path.join(appRoot, '.claude', 'tools', 'merlin-config.json');
@@ -6023,7 +6040,17 @@ ipcMain.handle('discover-meta-ids', async (_, brandName) => {
 
     const { execFile } = require('child_process');
     return await new Promise((resolve) => {
-      const cmd = JSON.stringify({ action: 'meta-discover', brand: brandName || '' });
+      // adAccountId (2026-12, motion): the user's explicit pick after a
+      // needsAccountChoice result. Shape-checked so only an act_/digit id ever
+      // reaches the engine, which still refuses an id the token cannot see.
+      const pinnedAccount = typeof adAccountIdArg === 'string' ? adAccountIdArg.trim() : '';
+      if (pinnedAccount && !/^(act_)?\d{1,30}$/.test(pinnedAccount)) {
+        if (isTmpConfig) { try { fs.unlinkSync(configPath); } catch {} }
+        return resolve({ error: 'That does not look like a Meta ad account id. Use the act_ number shown in the list.' });
+      }
+      const cmdObj = { action: 'meta-discover', brand: brandName || '' };
+      if (pinnedAccount) cmdObj.adAccountId = pinnedAccount;
+      const cmd = JSON.stringify(cmdObj);
       const child = execFile(binaryPath, ['--config', configPath, '--cmd', cmd], {
         timeout: 30000, cwd: appRoot, maxBuffer: 10 * 1024 * 1024,
       }, (err, stdout) => {
@@ -6035,39 +6062,50 @@ ipcMain.handle('discover-meta-ids', async (_, brandName) => {
         try {
           // runMetaDiscover prints JSON at the end of stdout — see meta.go
           // around `jsonData, _ := json.MarshalIndent(result, ...)`.
-          const m = stdout.match(/\{[\s\S]*"adAccountId"[\s\S]*\}/);
-          if (!m) return resolve({ error: 'No ad accounts discovered. Your token may lack ads_management scope.' });
-          const d = JSON.parse(m[0]);
-          if (!d.adAccountId) return resolve({ error: 'No active ad accounts found. Check the token has ads_management permission and access to an active account.' });
+          const d = parseMetaDiscoverOutput(stdout);
+          if (!d) return resolve({ error: 'No ad accounts discovered. Your token may lack ads_management scope.' });
+          // REGRESSION GUARD (2026-11-27 lalaandleo / nourishkings, 2026-12
+          // motion, wrong-ad-account-bound): persist ONLY through
+          // planMetaDiscoverPersist (meta-discover-persist.js). With no brand
+          // match and several visible accounts the engine now selects nothing
+          // (needsAccountChoice); an unmatched guess is refused too. Nothing is
+          // written, and the renderer shows the account list so the user
+          // picks, then this handler re-runs with that adAccountId. Saving the
+          // guess is what bound motion to Revive's account and pixel.
+          //
           // REGRESSION GUARD (2026-08-07): persist each display NAME in
           // lockstep with its id, and write '' rather than skipping when the
-          // name is absent.
-          //
-          // Previously only the three ids were written here. writeBrandTokens
-          // merges via Object.assign over the existing file, so a name already
-          // on disk survives untouched — which means a rediscovery onto a
-          // DIFFERENT account leaves the PREVIOUS brand's names sitting beside
-          // the new brand's ids. Observed live 2026-08-07: after a second
-          // brand's assets were shared and discovery correctly repointed the
-          // config to that brand's ad-account / page / pixel ids, the file
-          // still read the FIRST brand's adAccountName, pageName and
-          // pixelName, because the second brand's config had been seeded by
-          // copying the first's. Every surface rendering those labels would
-          // have shown the wrong brand's account name.
-          //
-          // The `|| ''` is load-bearing: a conditional assign would re-open the
-          // exact hole this closes, letting a stale name outlive its id
-          // whenever discovery resolves an id but not a name. Same reasoning as
-          // the pixel/page selection rules — a wrong-asset label on a Meta
-          // account is expensive and silent.
-          const updates = { metaAdAccountId: d.adAccountId, adAccountName: d.adAccountName || '' };
-          if (d.pageId) { updates.metaPageId = d.pageId; updates.pageName = d.pageName || ''; }
-          if (d.pixelId) { updates.metaPixelId = d.pixelId; updates.pixelName = d.pixelName || ''; }
+          // name is absent. A rediscovery onto a DIFFERENT account used to
+          // leave the PREVIOUS brand's adAccountName / pageName / pixelName
+          // beside the new ids (writeBrandTokens merges via Object.assign).
+          // The planner writes `name || ''` in the same branch as each id;
+          // meta-discover-name-persist.test.js locks that shape.
+          // via 'app-picker': an adAccountId here only ever comes from the
+          // user's click in showMetaAccountChoiceModal, so it is recorded as
+          // metaAdAccountSource "user-choice" (the audit trail, and the one
+          // source the engine treats as user-confirmed on later logins).
+          const plan = planMetaDiscoverPersist(d, { via: pinnedAccount ? 'app-picker' : 'auto' });
+          if (!plan.persist) {
+            if (plan.reason === 'no-account' && !plan.accounts.length) {
+              return resolve({ error: 'No active ad accounts found. Check the token has ads_management permission and access to an active account.' });
+            }
+            // Marker only (never the id): the card shows that an account
+            // still needs choosing until the user picks one.
+            if (brandName && plan.pendingUpdates) {
+              try { writeBrandTokens(brandName, plan.pendingUpdates); } catch (e) { console.error('[discover-meta-ids] pending marker:', e.message); }
+              if (win && !win.isDestroyed()) win.webContents.send('connections-changed');
+            }
+            return resolve({ needsAccountChoice: true, reason: plan.reason, accounts: plan.accounts });
+          }
+          const updates = plan.updates;
           if (brandName) {
             writeBrandTokens(brandName, updates);
           } else {
+            // Brandless (legacy single-config): ids and names only. The audit
+            // keys are brand-scoped (BRAND_KEYS); a global copy would read as
+            // every brand being confirmed or pending.
             const cfg = readConfig();
-            Object.assign(cfg, updates);
+            Object.assign(cfg, withoutMetaAccountAudit(updates));
             writeConfig(cfg);
           }
           if (win && !win.isDestroyed()) win.webContents.send('connections-changed');
@@ -6100,6 +6138,7 @@ ipcMain.handle('discover-meta-ids', async (_, brandName) => {
 // helper makes it a one-liner to add a new key to both lists; the
 // cross-check test in oauth-persist.test.js blocks CI if they drift.
 const { vaultScopeFor, planUniversalKeyMigration, resolveKeyScopes } = require('./universal-key-scope');
+const { parseMetaDiscoverOutput, planMetaDiscoverPersist, takeMetaAccountChoice, stickyMetaAccountAudit, withoutMetaAccountAudit } = require('./meta-discover-persist');
 
 // persistConfigField is the write half of save-config-field, shared with the
 // verify-then-save tiles (verify-openai-ads-key) so a verified key lands
@@ -9521,6 +9560,11 @@ const BRAND_KEYS = [
   // Never split a name from its id again: if you add a new id key below, add
   // its name key too.
   'adAccountName', 'pageName', 'pixelName',
+  // Account-binding audit keys (2026-12, motion, phase 3): how and when the
+  // brand ad account was selected, and the choose-an-account marker. Per brand
+  // only; a global value would mark every brand confirmed or pending. Mirror
+  // of brandScopedKeys in autocmo-core/vault.go; cleared on Meta disconnect.
+  'metaAdAccountSource', 'metaAdAccountSelectedAt', 'metaAccountChoicePending',
   // metaInstagramUserId was MISSING here until 2026-08-22 while its three
   // siblings (metaAdAccountId, metaPageId, metaPixelId) were all present -
   // the same brand-scoped-key drift class as the mailchimpApiKey and
@@ -10145,7 +10189,11 @@ function writeBrandTokens(brandName, tokens) {
     // Merge with existing brand config
     let existing = {};
     try { existing = JSON.parse(fs.readFileSync(tokenPath, 'utf8')); } catch {}
-    Object.assign(existing, tokens);
+    // REGRESSION GUARD (2026-12, motion, phase 3): a reconnect that keeps the
+    // same Meta ad account must not overwrite a recorded "user-choice" with
+    // "stored", or the stored-shared prompt returns on the next reconnect.
+    // Every Meta save path writes here; see stickyMetaAccountAudit.
+    Object.assign(existing, stickyMetaAccountAudit(existing, tokens));
     // Atomic write: tmp + rename prevents corruption on crash (S11-02)
     const tmpPath = tokenPath + '.tmp';
     fs.writeFileSync(tmpPath, JSON.stringify(existing, null, 2));
@@ -10508,6 +10556,16 @@ function getConnections(brandName) {
       }
     }
     checkBrand('metaAccessToken', 'meta');
+    // REGRESSION GUARD (2026-12, motion, phase 2): a Meta login or discovery
+    // that could not tell which ad account is this brand's leaves the
+    // metaAccountChoicePending marker. Report 'needs-account' so the card
+    // offers the picker again instead of a plain green "connected" tile on a
+    // brand with no (or an unreachable) ad account.
+    {
+      const pending = brandName ? brandCfg.metaAccountChoicePending : globalCfg.metaAccountChoicePending;
+      const metaEntry = connected.find((c) => c.platform === 'meta');
+      if (metaEntry && typeof pending === 'string' && pending) metaEntry.status = 'needs-account';
+    }
     checkBrand('tiktokAccessToken', 'tiktok');
     checkBrand('googleAccessToken', 'google');
     checkBrand('amazonAccessToken', 'amazon');
@@ -10804,7 +10862,10 @@ ipcMain.handle('disconnect-platform', (_, platform, brandName) => {
       // creators grant layered on this Meta connection: disconnecting Meta
       // drops it too, so a reconnect to a different Meta account never reads
       // Instagram data with the old account's grant.
-      meta: ['metaAccessToken', 'metaAdAccountId', 'metaPageId', 'metaPixelId', 'metaInstagramUserId', 'adAccountName', 'pageName', 'pixelName', 'metaInstagramCreatorsToken', 'metaInstagramCreatorsTokenExpiresAt'],
+      // metaAdAccountSource / metaAdAccountSelectedAt / metaAccountChoicePending
+      // (2026-12) describe the binding being removed; a user-choice left behind
+      // would vouch for whatever account the next connection selects.
+      meta: ['metaAccessToken', 'metaAdAccountId', 'metaPageId', 'metaPixelId', 'metaInstagramUserId', 'adAccountName', 'pageName', 'pixelName', 'metaInstagramCreatorsToken', 'metaInstagramCreatorsTokenExpiresAt', 'metaAdAccountSource', 'metaAdAccountSelectedAt', 'metaAccountChoicePending'],
       // Disconnect ONLY the Instagram creators grant; the Meta ads
       // connection stays.
       meta_instagram: ['metaInstagramCreatorsToken', 'metaInstagramCreatorsTokenExpiresAt'],

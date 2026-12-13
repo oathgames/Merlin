@@ -31,7 +31,11 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const MAIN = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8');
+// Retargeted 2026-12 (motion): the patch block moved from main.js into the
+// shared planner meta-discover-persist.js, which all three save paths use.
+// meta-discover-persist.test.js asserts each path calls it.
+const MAIN = fs.readFileSync(path.join(__dirname, 'meta-discover-persist.js'), 'utf8');
+const MAIN_JS = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8');
 
 /** Pull the `const updates = ...` patch block out of the meta-discover handler. */
 function discoverUpdatesBlock() {
@@ -39,8 +43,8 @@ function discoverUpdatesBlock() {
   assert.notStrictEqual(anchor, -1,
     'could not locate the meta-discover updates block — if it was renamed, retarget this test rather than deleting it');
   // The patch is assembled over the following few lines, before writeBrandTokens.
-  const end = MAIN.indexOf('writeBrandTokens', anchor);
-  assert.ok(end > anchor, 'updates block should be followed by writeBrandTokens');
+  const end = MAIN.indexOf('return { persist: true, updates }', anchor);
+  assert.ok(end > anchor, 'updates block should be followed by the persist return');
   return MAIN.slice(anchor, end);
 }
 
@@ -97,8 +101,9 @@ test('writeBrandTokens still merges rather than replaces (why the guard is neede
   // This is the property that makes a missing name silently survive. If this
   // ever becomes a full replace, the lockstep requirement above gets weaker,
   // but the tests should be revisited deliberately rather than by surprise.
-  const fn = MAIN.slice(MAIN.indexOf('function writeBrandTokens'));
+  const fn = MAIN_JS.slice(MAIN_JS.indexOf('function writeBrandTokens'));
   const body = fn.slice(0, fn.indexOf('\n}'));
-  assert.match(body, /Object\.assign\(existing,\s*tokens\)/,
+  // Still a merge with the phase-3 sticky audit filter (meta-discover-persist.js).
+  assert.match(body, /Object\.assign\(existing,\s*(?:stickyMetaAccountAudit\(existing,\s*tokens\)|tokens)\)/,
     'writeBrandTokens is expected to merge onto existing config; if that changed, re-read the lockstep guards in this file');
 });

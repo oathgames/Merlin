@@ -27,6 +27,7 @@
 const envelope = require('./mcp-envelope');
 const errors = require('./mcp-errors');
 const { DEFAULT_POLICIES } = require('./mcp-preview');
+const { parseMetaDiscoverOutput, planMetaDiscoverPersist, mcpAccountChoiceMessage } = require('./meta-discover-persist');
 
 // REGRESSION GUARD (2026-09-29, Hard-Won Rule 23, bulk ads[] schema gap):
 // BulkAd.VideoID and BulkAd.ReuseAdID (autocmo-core/main.go) were read by
@@ -190,27 +191,37 @@ function buildMetaIntentTools({ tool, z, ctx, defineTool, runBinary, validateBud
       // brand name and, when nothing matches, the FIRST active account on the
       // token, which bound lalaandleo and nourishkings to another brand's
       // account. The engine refuses a pin the token cannot see.
-      adAccountId: z.string().optional().describe('Use exactly this Meta ad account (act_XXXXXXXXX) instead of matching by brand name. The pixel lookup runs against it. Must be visible to the connected Meta user.'),
+      adAccountId: z.string().optional().describe('Use exactly this Meta ad account (act_XXXXXXXXX) instead of matching by brand name. The pixel lookup runs against it. Must be visible to the connected Meta user. Pass ONLY an id the user named in this conversation; never choose one on the user\'s behalf.'),
       pageId: z.string().optional().describe('Use exactly this Facebook Page id instead of ranking pages. Its linked Instagram account id is reported too. Must be a page the connected Meta user manages.'),
     },
     handler: async (args) => {
       const result = await runBinary(ctx, 'meta-discover', args);
-      // Auto-persist discovered IDs (the binary prints JSON for us to parse).
+      // Auto-persist discovered IDs + display names (the binary prints JSON
+      // for us to parse).
+      //
+      // REGRESSION GUARD (2026-11-27 lalaandleo / nourishkings, 2026-12
+      // motion, wrong-ad-account-bound): persist ONLY through
+      // planMetaDiscoverPersist (meta-discover-persist.js). An unmatched or
+      // ambiguous account is refused, nothing is written, and the caller gets
+      // the visible accounts plus the exact adAccountId call to make. This
+      // path used to save whatever account the engine guessed.
       if (!result.error && result.text) {
-        try {
-          const jsonMatch = result.text.match(/\{[\s\S]*"adAccountId"[\s\S]*\}/);
-          if (jsonMatch) {
-            const discovered = JSON.parse(jsonMatch[0]);
-            const updates = {};
-            if (discovered.adAccountId) updates.metaAdAccountId = discovered.adAccountId;
-            if (discovered.pageId) updates.metaPageId = discovered.pageId;
-            if (discovered.pixelId) updates.metaPixelId = discovered.pixelId;
-            if (Object.keys(updates).length > 0) {
-              ctx.writeBrandTokens(args.brand, updates);
+        const discovered = parseMetaDiscoverOutput(result.text);
+        if (discovered) {
+          // via 'mcp': a passed adAccountId is audited as
+          // "assistant-explicit-id" (metaAdAccountSource), never "user-choice".
+          const plan = planMetaDiscoverPersist(discovered, { via: 'mcp' });
+          if (!plan.persist) {
+            if (args.brand && plan.pendingUpdates) {
+              try { ctx.writeBrandTokens(args.brand, plan.pendingUpdates); } catch (e) { console.error('[meta_setup_account] pending marker:', e.message); }
             }
+            return validationEnvelope(mcpAccountChoiceMessage(args.brand, plan), { needsAccountChoice: true, accountChoiceReason: plan.reason, accounts: plan.accounts });
           }
-        } catch (e) {
-          console.error('[meta_setup_account] auto-persist failed:', e.message);
+          try {
+            ctx.writeBrandTokens(args.brand, plan.updates);
+          } catch (e) {
+            console.error('[meta_setup_account] auto-persist failed:', e.message);
+          }
         }
       }
       return toEnvelope(result, {

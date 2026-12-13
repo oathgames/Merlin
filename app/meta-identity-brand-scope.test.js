@@ -40,6 +40,15 @@ const META_IDENTITY_FIELDS = [
   'metaInstagramUserId',
 ];
 
+// Account-binding fields (2026-12, motion, phase 3): the display names and the
+// selection audit (source, timestamp, choose-an-account marker). Same three
+// lists: a global copy of metaAdAccountSource would vouch for every brand.
+const META_BINDING_FIELDS = [
+  'adAccountName', 'pageName', 'pixelName',
+  'metaAdAccountSource', 'metaAdAccountSelectedAt', 'metaAccountChoicePending',
+];
+const ALL_META_FIELDS = [...META_IDENTITY_FIELDS, ...META_BINDING_FIELDS];
+
 function brandKeysFromMainJs() {
   const m = MAIN_JS.match(/const BRAND_KEYS\s*=\s*\[([\s\S]*?)\];/);
   assert.ok(m, 'BRAND_KEYS must be present in main.js');
@@ -76,7 +85,7 @@ function goBrandScopedKeys() {
 
 test('every Meta identity field is brand-scoped in BRAND_KEYS', () => {
   const brand = brandKeysFromMainJs();
-  for (const field of META_IDENTITY_FIELDS) {
+  for (const field of ALL_META_FIELDS) {
     assert.ok(
       brand.includes(field),
       `${field} must be in BRAND_KEYS - otherwise buildStrictBrandConfig leaves ` +
@@ -87,7 +96,7 @@ test('every Meta identity field is brand-scoped in BRAND_KEYS', () => {
 
 test('no Meta identity field is universal', () => {
   const universal = universalKeysFromMainJs();
-  for (const field of META_IDENTITY_FIELDS) {
+  for (const field of ALL_META_FIELDS) {
     assert.ok(
       !universal.includes(field),
       `${field} must NOT be in UNIVERSAL_KEYS - universal membership is exactly ` +
@@ -99,7 +108,7 @@ test('no Meta identity field is universal', () => {
 test('every Meta identity field is brand-scoped in the Go mirror', () => {
   const goKeys = goBrandScopedKeys();
   if (!goKeys) return; // private repo not present (shipped install)
-  for (const field of META_IDENTITY_FIELDS) {
+  for (const field of ALL_META_FIELDS) {
     assert.ok(
       goKeys.includes(field),
       `${field} is missing from brandScopedKeys in autocmo-core/vault.go - the ` +
@@ -112,8 +121,8 @@ test('the two brand-scope lists agree on Meta identity fields', () => {
   const goKeys = goBrandScopedKeys();
   if (!goKeys) return;
   const brand = brandKeysFromMainJs();
-  const jsSide = META_IDENTITY_FIELDS.filter((f) => brand.includes(f)).sort();
-  const goSide = META_IDENTITY_FIELDS.filter((f) => goKeys.includes(f)).sort();
+  const jsSide = ALL_META_FIELDS.filter((f) => brand.includes(f)).sort();
+  const goSide = ALL_META_FIELDS.filter((f) => goKeys.includes(f)).sort();
   assert.deepStrictEqual(
     jsSide, goSide,
     'BRAND_KEYS and brandScopedKeys drifted on Meta identity fields - the two ' +
@@ -129,7 +138,7 @@ test('disconnecting Meta clears every Meta identity field', () => {
   const metaLine = m[1].split('\n').find((line) => /^\s*meta:\s*\[/.test(line));
   assert.ok(metaLine, 'keyMap.meta must be present');
   const cleared = (metaLine.match(/'([^']+)'/g) || []).map((s) => s.slice(1, -1));
-  for (const field of META_IDENTITY_FIELDS) {
+  for (const field of ALL_META_FIELDS) {
     assert.ok(
       cleared.includes(field),
       `keyMap.meta must clear ${field} - an identity field left behind on ` +
