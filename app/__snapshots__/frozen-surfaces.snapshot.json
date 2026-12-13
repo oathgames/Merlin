@@ -5035,7 +5035,7 @@
       "description": "Connect a brand to Meta by discovering the ad account, Page, and Pixel IDs and persisting them into the brand config. Re-runnable — idempotent.",
       "input": {
         "adAccountId": {
-          "description": "Use exactly this Meta ad account (act_XXXXXXXXX) instead of matching by brand name. The pixel lookup runs against it. Must be visible to the connected Meta user.",
+          "description": "Use exactly this Meta ad account (act_XXXXXXXXX) instead of matching by brand name. The pixel lookup runs against it. Must be visible to the connected Meta user. Pass ONLY an id the user named in this conversation; never choose one on the user's behalf.",
           "type": "string"
         },
         "brand": {
@@ -7708,6 +7708,7 @@
       "app/log-redaction.js",
       "app/mcp-jobs.js",
       "app/mcp-meta-intent.js",
+      "app/meta-discover-persist.js",
       "app/mcp-preview.js",
       "app/mcp-redact.js",
       "app/mcp-server.js",

@@ -5684,6 +5684,23 @@ function takeAccountSelection(parsed) {
   }
   delete parsed.accountSelectionNote;
   delete parsed.accountSelectionVerified;
+  // REGRESSION GUARD (2026-12, motion, phase 2): a Meta login that could not
+  // tell which ad account is this brand's returns needsAccountChoice +
+  // accounts and selects NOTHING. Strip those transient fields (and any
+  // account / page / pixel id) before persisting, set the
+  // metaAccountChoicePending marker so the card shows "choose an ad account",
+  // and hand the choice back so the renderer opens the picker after the
+  // exchange. Before this the login only printed [ACTION NEEDED] and left the
+  // brand with a token and no account, silently. Meta login results are the
+  // only ones carrying metaAccessToken.
+  if ('metaAccessToken' in parsed) {
+    const choice = takeMetaAccountChoice(parsed);
+    if (choice.needsAccountChoice) {
+      out.needsAccountChoice = true;
+      out.accountChoiceReason = choice.accountChoiceReason;
+      out.accounts = choice.accounts;
+    }
+  }
   return out;
 }
 
@@ -6063,10 +6080,20 @@ ipcMain.handle('discover-meta-ids', async (_, brandName, adAccountIdArg) => {
           // beside the new ids (writeBrandTokens merges via Object.assign).
           // The planner writes `name || ''` in the same branch as each id;
           // meta-discover-name-persist.test.js locks that shape.
-          const plan = planMetaDiscoverPersist(d);
+          // via 'app-picker': an adAccountId here only ever comes from the
+          // user's click in showMetaAccountChoiceModal, so it is recorded as
+          // metaAdAccountSource "user-choice" (the audit trail, and the one
+          // source the engine treats as user-confirmed on later logins).
+          const plan = planMetaDiscoverPersist(d, { via: pinnedAccount ? 'app-picker' : 'auto' });
           if (!plan.persist) {
             if (plan.reason === 'no-account' && !plan.accounts.length) {
               return resolve({ error: 'No active ad accounts found. Check the token has ads_management permission and access to an active account.' });
+            }
+            // Marker only (never the id): the card shows that an account
+            // still needs choosing until the user picks one.
+            if (brandName && plan.pendingUpdates) {
+              try { writeBrandTokens(brandName, plan.pendingUpdates); } catch (e) { console.error('[discover-meta-ids] pending marker:', e.message); }
+              if (win && !win.isDestroyed()) win.webContents.send('connections-changed');
             }
             return resolve({ needsAccountChoice: true, reason: plan.reason, accounts: plan.accounts });
           }
@@ -6108,7 +6135,7 @@ ipcMain.handle('discover-meta-ids', async (_, brandName, adAccountIdArg) => {
 // helper makes it a one-liner to add a new key to both lists; the
 // cross-check test in oauth-persist.test.js blocks CI if they drift.
 const { vaultScopeFor, planUniversalKeyMigration, resolveKeyScopes } = require('./universal-key-scope');
-const { parseMetaDiscoverOutput, planMetaDiscoverPersist } = require('./meta-discover-persist');
+const { parseMetaDiscoverOutput, planMetaDiscoverPersist, takeMetaAccountChoice } = require('./meta-discover-persist');
 
 // persistConfigField is the write half of save-config-field, shared with the
 // verify-then-save tiles (verify-openai-ads-key) so a verified key lands
@@ -10517,6 +10544,16 @@ function getConnections(brandName) {
       }
     }
     checkBrand('metaAccessToken', 'meta');
+    // REGRESSION GUARD (2026-12, motion, phase 2): a Meta login or discovery
+    // that could not tell which ad account is this brand's leaves the
+    // metaAccountChoicePending marker. Report 'needs-account' so the card
+    // offers the picker again instead of a plain green "connected" tile on a
+    // brand with no (or an unreachable) ad account.
+    {
+      const pending = brandName ? brandCfg.metaAccountChoicePending : globalCfg.metaAccountChoicePending;
+      const metaEntry = connected.find((c) => c.platform === 'meta');
+      if (metaEntry && typeof pending === 'string' && pending) metaEntry.status = 'needs-account';
+    }
     checkBrand('tiktokAccessToken', 'tiktok');
     checkBrand('googleAccessToken', 'google');
     checkBrand('amazonAccessToken', 'amazon');

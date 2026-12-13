@@ -62,6 +62,7 @@
     "app/log-redaction.js",
     "app/mcp-jobs.js",
     "app/mcp-meta-intent.js",
+    "app/meta-discover-persist.js",
     "app/mcp-preview.js",
     "app/mcp-redact.js",
     "app/mcp-server.js",

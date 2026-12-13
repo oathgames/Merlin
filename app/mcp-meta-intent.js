@@ -191,7 +191,7 @@ function buildMetaIntentTools({ tool, z, ctx, defineTool, runBinary, validateBud
       // brand name and, when nothing matches, the FIRST active account on the
       // token, which bound lalaandleo and nourishkings to another brand's
       // account. The engine refuses a pin the token cannot see.
-      adAccountId: z.string().optional().describe('Use exactly this Meta ad account (act_XXXXXXXXX) instead of matching by brand name. The pixel lookup runs against it. Must be visible to the connected Meta user.'),
+      adAccountId: z.string().optional().describe('Use exactly this Meta ad account (act_XXXXXXXXX) instead of matching by brand name. The pixel lookup runs against it. Must be visible to the connected Meta user. Pass ONLY an id the user named in this conversation; never choose one on the user\'s behalf.'),
       pageId: z.string().optional().describe('Use exactly this Facebook Page id instead of ranking pages. Its linked Instagram account id is reported too. Must be a page the connected Meta user manages.'),
     },
     handler: async (args) => {
@@ -208,9 +208,14 @@ function buildMetaIntentTools({ tool, z, ctx, defineTool, runBinary, validateBud
       if (!result.error && result.text) {
         const discovered = parseMetaDiscoverOutput(result.text);
         if (discovered) {
-          const plan = planMetaDiscoverPersist(discovered);
+          // via 'mcp': a passed adAccountId is audited as
+          // "assistant-explicit-id" (metaAdAccountSource), never "user-choice".
+          const plan = planMetaDiscoverPersist(discovered, { via: 'mcp' });
           if (!plan.persist) {
-            return validationEnvelope(mcpAccountChoiceMessage(args.brand, plan), { needsAccountChoice: true, accounts: plan.accounts });
+            if (args.brand && plan.pendingUpdates) {
+              try { ctx.writeBrandTokens(args.brand, plan.pendingUpdates); } catch (e) { console.error('[meta_setup_account] pending marker:', e.message); }
+            }
+            return validationEnvelope(mcpAccountChoiceMessage(args.brand, plan), { needsAccountChoice: true, accountChoiceReason: plan.reason, accounts: plan.accounts });
           }
           try {
             ctx.writeBrandTokens(args.brand, plan.updates);

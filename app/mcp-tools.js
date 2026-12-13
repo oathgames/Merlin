@@ -1178,10 +1178,6 @@ function buildTools(tool, z, ctx) {
       const action = 'meta-' + (args.action === 'setup-retargeting' ? 'setup-retargeting' : args.action);
       const result = await runBinary(ctx, action, args);
 
-      // After discover: parse the JSON output and auto-save the discovered
-      // ad account, page, and pixel IDs to the brand config. The binary
-      // prints these for "Claude to parse and write into config" — but Claude
-      // can't write config files (hooks block it). So we do it here.
       // After discover: persist the discovered ad account, page and pixel
       // (ids AND display names) to the brand config. The binary prints JSON
       // for "Claude to parse and write into config", but Claude can't write
@@ -1192,13 +1188,20 @@ function buildTools(tool, z, ctx) {
       // planMetaDiscoverPersist (meta-discover-persist.js). This path used to
       // save the engine's first-active guess, which bound motion to Revive's
       // account and pixel. An unmatched or ambiguous account is refused and
-      // the caller is told which accounts exist and to re-run with adAccountId.
+      // the caller is told which accounts exist and that the USER must choose.
+      // via 'mcp': an adAccountId passed here is recorded as
+      // metaAdAccountSource "assistant-explicit-id", never "user-choice", so
+      // the binding stays auditable and later logins do not treat it as
+      // user-confirmed (see meta-discover-persist.js).
       if (args.action === 'discover' && !result.error && result.text) {
         const discovered = parseMetaDiscoverOutput(result.text);
         if (discovered) {
-          const plan = planMetaDiscoverPersist(discovered);
+          const plan = planMetaDiscoverPersist(discovered, { via: 'mcp' });
           if (!plan.persist) {
-            return validationEnvelope(mcpAccountChoiceMessage(args.brand || '', plan), { needsAccountChoice: true, accounts: plan.accounts });
+            if (args.brand && plan.pendingUpdates) {
+              try { ctx.writeBrandTokens(args.brand, plan.pendingUpdates); } catch (e) { console.error('[meta-discover] pending marker:', e.message); }
+            }
+            return validationEnvelope(mcpAccountChoiceMessage(args.brand || '', plan), { needsAccountChoice: true, accountChoiceReason: plan.reason, accounts: plan.accounts });
           }
           try {
             const brandName = args.brand || '';
@@ -4321,6 +4324,16 @@ function buildTools(tool, z, ctx) {
           out.accountNote = redactOutput(result.accountNote, '');
           out.summary += `. Ad account check: ${out.accountNote}`;
           out.instructions = 'Tell the user which ad account was selected and why, list the other accounts from accountNote, and offer to switch if it is the wrong business.';
+        }
+        // Meta login that could not tell which ad account is this brand's
+        // (2026-12, motion, phase 2): nothing was selected and the app is
+        // showing its picker. Relay the list; never pick for the user.
+        if (result.needsAccountChoice === true) {
+          out.needsAccountChoice = true;
+          out.accountChoiceReason = result.accountChoiceReason || 'no-match';
+          out.accounts = Array.isArray(result.accounts) ? result.accounts : [];
+          out.summary += '. No ad account was selected for this brand: the user must choose one.';
+          out.instructions = 'Tell the user Meta is signed in but no ad account was chosen for this brand. Merlin is showing an account picker in the app (Magic panel, Meta tile). Do not pick, guess or suggest an account on the user\'s behalf; if the user names one in this conversation, call meta_setup_account with exactly that adAccountId.';
         }
         return out;
       } catch (e) {

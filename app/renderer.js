@@ -6162,7 +6162,7 @@ function loadConnections() {
     // connection state — you can't be "connected" to something that isn't
     // shipped yet.
     allTiles.forEach(t => {
-      t.classList.remove('connected', 'expired', 'needs-brand');
+      t.classList.remove('connected', 'expired', 'needs-brand', 'needs-account');
       // connStatus is what the tile context menu reads to decide whether to
       // offer Disconnect. Reset with the classes so a stale value can never
       // outlive the brand it was painted for.
@@ -6217,6 +6217,9 @@ function loadConnections() {
       if (status === 'expired') {
         tile.classList.add('expired');
         tile.dataset.tip = `${name} · expired — click to reconnect`;
+      } else if (status === 'needs-account') {
+        tile.classList.add('needs-account');
+        tile.dataset.tip = `${name} · signed in, but no ad account chosen for this brand. Click to choose one`;
       } else {
         tile.dataset.tip = `${name} · connected (right-click to disconnect)`;
       }
@@ -6785,6 +6788,13 @@ document.addEventListener('click', async (e) => {
     return;
   }
 
+  // Meta signed in but no ad account chosen for this brand (2026-12, motion):
+  // the click re-opens the account picker instead of a whole new sign-in.
+  if (platform === 'meta' && tile.dataset.connStatus === 'needs-account') {
+    openMetaAccountPicker(activeBrand);
+    return;
+  }
+
   if (OAUTH_PLATFORMS.has(platform)) {
     _oauthInFlight.add(inFlightKey);
     const flowToken = (_oauthFlowSeq += 1);
@@ -6809,6 +6819,12 @@ document.addEventListener('click', async (e) => {
         }
       } else {
         loadConnections();
+        // Meta login could not tell which ad account is this brand's
+        // (2026-12, motion, phase 2): the exchange finished with no account
+        // saved. Ask now, after the exchange, never on the click path.
+        if (platform === 'meta' && result.needsAccountChoice) {
+          showMetaAccountChoiceModal(activeBrand, result.accounts, result.accountChoiceReason);
+        }
       }
     }).catch(err => {
       if (!isCurrentFlow()) return;
@@ -7302,7 +7318,7 @@ function showMetaApiKeyModal(activeBrand) {
       if (d.error) { showModalError(friendlyError(d.error, 'Meta')); throw new Error('discover'); }
       if (d.needsAccountChoice) {
         // Token is saved; the account is not. Ask which one (2026-12, motion).
-        setTimeout(() => showMetaAccountChoiceModal(activeBrand, d.accounts), 0);
+        setTimeout(() => showMetaAccountChoiceModal(activeBrand, d.accounts, d.reason), 0);
         return;
       }
       loadConnections();
@@ -7311,42 +7327,114 @@ function showMetaApiKeyModal(activeBrand) {
 }
 
 // REGRESSION GUARD (2026-11-27 lalaandleo / nourishkings, 2026-12 motion,
-// wrong-ad-account-bound): when discovery cannot tell which ad account is this
-// brand's (no name match, several visible), the main process saves NOTHING
-// and returns needsAccountChoice + the visible accounts. Show them and let the
-// user pick; never auto-pick or persist the first one. The pick re-runs
-// discovery pinned to that id, so the page and pixel are ranked against the
-// right account and the engine still refuses an id the token cannot see.
-function showMetaAccountChoiceModal(activeBrand, accounts) {
+// wrong-ad-account-bound): when discovery or the OAuth login cannot tell which
+// ad account is this brand's, the main process saves NO account and returns
+// needsAccountChoice + the visible accounts + a reason. Show them as clickable
+// rows and let the USER pick; never auto-pick or persist the first one. The
+// pick re-runs discovery pinned to that id (recorded as metaAdAccountSource
+// "user-choice"), so page and pixel are ranked against the right account and
+// the engine still refuses an id the token cannot see. Account names are
+// rendered with textContent only (they come from Meta, not from us).
+const META_ACCOUNT_CHOICE_COPY = {
+  'no-match': 'None of the Meta ad accounts this login can see is named like this brand, so Merlin did not pick one and saved no account. Choose this brand\'s ad account.',
+  'single-account-unconfirmed': 'This Meta login can see one ad account, but it is not named like this brand and other brands here already use Meta (or the account is not active), so Merlin did not pick it. Choose it only if it is this brand\'s account.',
+  'multiple-matches': 'More than one Meta ad account is named like this brand, so Merlin did not pick one and saved no account. Choose the right one.',
+  'stored-not-visible': 'The ad account this brand was connected to is not visible to this Meta login. Nothing was changed. Sign in as a user with access to it, or choose this brand\'s account below.',
+  'stored-shared': 'The ad account saved for this brand is also connected to another brand and was never confirmed for this one. Choose this brand\'s ad account (it can be the same one if that is right).',
+};
+
+function metaAccountChoiceCopy(reason) {
+  return META_ACCOUNT_CHOICE_COPY[reason] || META_ACCOUNT_CHOICE_COPY['no-match'];
+}
+
+// Re-open the picker from the Meta tile when an account still needs choosing.
+// Discovery without a pin either resolves cleanly (stored / name match, which
+// persists) or returns the list again.
+async function openMetaAccountPicker(activeBrand) {
+  let d;
+  try { d = await merlin.discoverMetaIds(activeBrand); } catch (err) { d = { error: (err && err.message) || 'discover failed' }; }
+  if (d && d.error) {
+    showModal({ title: 'Meta', body: friendlyError(d.error, 'Meta'), confirmLabel: 'OK', onConfirm: () => {} });
+    loadConnections();
+    return;
+  }
+  if (d && d.needsAccountChoice) { showMetaAccountChoiceModal(activeBrand, d.accounts, d.reason); return; }
+  loadConnections();
+}
+
+function showMetaAccountChoiceModal(activeBrand, accounts, reason) {
   const list = Array.isArray(accounts) ? accounts : [];
   const body = document.createElement('div');
-  body.appendChild(document.createTextNode(
-    'Merlin found more than one Meta ad account and none is named like this brand, so nothing was saved yet. ' +
-    'Copy the id of this brand\'s ad account from the list and paste it below.'));
-  if (list.length) {
-    const ul = document.createElement('ul');
-    ul.style.margin = '8px 0 0 0';
-    ul.style.paddingLeft = '18px';
-    for (const a of list) {
-      const li = document.createElement('li');
-      li.textContent = `${a.name || '(unnamed)'}: ${a.id}${a.status ? ` (${a.status})` : ''}`;
-      ul.appendChild(li);
-    }
-    body.appendChild(ul);
+  const intro = document.createElement('p');
+  intro.className = 'meta-account-choice-intro';
+  intro.textContent = metaAccountChoiceCopy(reason);
+  body.appendChild(intro);
+
+  let selectedId = '';
+  const group = document.createElement('div');
+  group.className = 'meta-account-choice-list';
+  group.setAttribute('role', 'radiogroup');
+  group.setAttribute('aria-label', 'Meta ad accounts');
+  const rows = [];
+  for (const a of list) {
+    if (!a || typeof a.id !== 'string') continue;
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'meta-account-choice';
+    row.setAttribute('role', 'radio');
+    row.setAttribute('aria-checked', 'false');
+    row.dataset.accountId = a.id;
+    const name = document.createElement('span');
+    name.className = 'meta-account-choice-name';
+    name.textContent = a.name || '(unnamed account)';
+    const meta = document.createElement('span');
+    meta.className = 'meta-account-choice-meta';
+    meta.textContent = a.status ? `${a.id} · ${a.status}` : a.id;
+    row.appendChild(name);
+    row.appendChild(meta);
+    row.addEventListener('click', () => {
+      selectedId = a.id;
+      manual.value = '';
+      for (const r of rows) r.setAttribute('aria-checked', r === row ? 'true' : 'false');
+      showModalError('');
+    });
+    rows.push(row);
+    group.appendChild(row);
   }
+  if (rows.length) body.appendChild(group);
+
+  // Secondary: a manual id, for an account this login lists under another name.
+  const manualLabel = document.createElement('label');
+  manualLabel.className = 'meta-account-choice-manual';
+  manualLabel.textContent = 'Or enter an ad account id';
+  const manual = document.createElement('input');
+  manual.type = 'text';
+  manual.placeholder = 'act_1234567890';
+  manual.autocomplete = 'off';
+  manual.addEventListener('input', () => {
+    if (manual.value.trim()) { selectedId = ''; for (const r of rows) r.setAttribute('aria-checked', 'false'); }
+  });
+  manualLabel.appendChild(manual);
+  body.appendChild(manualLabel);
+
   showModal({
-    title: 'Meta: Which ad account is this brand?',
+    title: 'Meta: Which ad account is this brand\'s?',
     bodyNode: body,
-    inputPlaceholder: 'act_1234567890',
     confirmLabel: 'Use this account',
-    onConfirm: async (value) => {
-      const id = (value || '').trim();
-      if (!/^(act_)?\d{1,30}$/.test(id)) { showModalError('Paste an ad account id from the list, like act_1234567890'); throw new Error('validation'); }
+    cancelLabel: 'Not now',
+    onConfirm: async () => {
+      const id = (selectedId || manual.value || '').trim();
+      if (!id) { showModalError('Choose an ad account from the list.'); throw new Error('validation'); }
+      if (!/^(act_)?\d{1,30}$/.test(id)) { showModalError('Ad account ids look like act_1234567890.'); throw new Error('validation'); }
       const d = await merlin.discoverMetaIds(activeBrand, id);
       if (d.error) { showModalError(friendlyError(d.error, 'Meta')); throw new Error('discover'); }
-      if (d.needsAccountChoice) { showModalError('That account could not be confirmed. Pick an id from the list.'); throw new Error('choice'); }
+      if (d.needsAccountChoice) { showModalError('That account could not be confirmed. Choose one from the list.'); throw new Error('choice'); }
       loadConnections();
     },
+    // Dismissed: the token stays saved with no account chosen. Refresh so the
+    // tile shows "choose account" (metaAccountChoicePending) and offers this
+    // picker again on click.
+    onCancel: () => { loadConnections(); },
   });
 }
 
