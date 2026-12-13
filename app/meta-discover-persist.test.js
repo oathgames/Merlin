@@ -239,7 +239,7 @@ test('a pending choice shows as needs-account and the Meta tile re-opens the pic
   assert.match(conns, /metaEntry\.status = 'needs-account'/);
   const src = read('renderer.js');
   assert.match(src, /status === 'needs-account'\) \{\s*tile\.classList\.add\('needs-account'\);/);
-  assert.match(src, /platform === 'meta' && tile\.dataset\.connStatus === 'needs-account'\) \{\s*openMetaAccountPicker\(activeBrand\);/);
+  assert.match(src, /platform === 'meta' && tile\.dataset\.connStatus === 'needs-account' && tile\.dataset\.forceSignIn !== '1'\) \{\s*openMetaAccountPicker\(activeBrand\);/);
   assert.match(read('style.css'), /\.magic-tile\.needs-account\{/);
 });
 
@@ -266,4 +266,115 @@ test('takeAccountSelection (main.js) returns the choice and strips it before per
 
 test('preload forwards the optional adAccountId', () => {
   assert.match(read('preload.js'), /discoverMetaIds: \(brand, adAccountId\) => ipcRenderer\.invoke\('discover-meta-ids', assertBrand\(brand\),/);
+});
+
+// REGRESSION GUARD (2026-12, motion, phase 3): a confirmation is sticky. The
+// write helper below mirrors writeBrandTokens (main.js): read the brand file,
+// apply stickyMetaAccountAudit, Object.assign. A source scan pins that
+// writeBrandTokens really does call it.
+const { stickyMetaAccountAudit, withoutMetaAccountAudit, META_ACCOUNT_AUDIT_KEYS } = require('./meta-discover-persist');
+
+function writeLikeMain(store, brand, tokens) {
+  const existing = { ...(store[brand] || {}) };
+  Object.assign(existing, stickyMetaAccountAudit(existing, tokens));
+  store[brand] = existing;
+}
+
+// The engine's stored-shared rule (meta_account_select.go): a stored id also
+// saved on another brand asks unless THIS brand recorded "user-choice".
+function engineReconnect(store, brand) {
+  const mine = store[brand] || {};
+  const shared = Object.entries(store).some(([b, c]) => b !== brand && c.metaAdAccountId === mine.metaAdAccountId);
+  if (shared && mine.metaAdAccountSource !== 'user-choice') {
+    return { needsAccountChoice: true, accountChoiceReason: 'stored-shared', adAccountId: '', accounts: [{ id: mine.metaAdAccountId, name: 'Shared', status: 'ACTIVE' }] };
+  }
+  return { adAccountId: mine.metaAdAccountId, adAccountName: 'Shared', adAccountMatched: true, adAccountSource: 'stored' };
+}
+
+test('choose once, then N reconnects never prompt and the source stays user-choice', () => {
+  const later = new Date('2026-12-20T00:00:00.000Z');
+  const store = {
+    motion: { metaAdAccountId: 'act_500', metaAdAccountSource: 'name-exact', metaAdAccountSelectedAt: '2026-11-01T00:00:00.000Z' },
+    revive: { metaAdAccountId: 'act_500', metaAdAccountSource: 'name-exact', metaAdAccountSelectedAt: '2026-11-01T00:00:00.000Z' },
+  };
+  const prompts = { motion: 0, revive: 0 };
+  for (let round = 0; round < 6; round++) {
+    for (const brand of ['motion', 'revive']) {
+      const d = engineReconnect(store, brand);
+      if (d.needsAccountChoice) {
+        prompts[brand]++;
+        // The user picks the same account in the app picker.
+        const pick = { adAccountId: 'act_500', adAccountName: 'Shared', adAccountMatched: true, adAccountPinned: true, adAccountSource: 'pinned' };
+        const plan = planMetaDiscoverPersist(pick, { via: 'app-picker', now: NOW });
+        writeLikeMain(store, brand, plan.updates);
+        continue;
+      }
+      const plan = planMetaDiscoverPersist(d, { via: 'auto', now: later });
+      assert.strictEqual(plan.persist, true);
+      writeLikeMain(store, brand, plan.updates);
+      assert.strictEqual(store[brand].metaAdAccountSource, 'user-choice', `${brand} round ${round}`);
+      assert.strictEqual(store[brand].metaAdAccountSelectedAt, NOW.toISOString(), 'selectedAt must not reset on a kept account');
+    }
+  }
+  assert.deepStrictEqual(prompts, { motion: 1, revive: 1 }, 'each brand sharing the account is asked exactly once');
+});
+
+test('the OAuth path keeps a confirmed source too (takeMetaAccountChoice then write)', () => {
+  const store = { motion: { metaAdAccountId: 'act_500', metaAdAccountSource: 'user-choice', metaAdAccountSelectedAt: 'T0' } };
+  for (let i = 0; i < 3; i++) {
+    const parsed = { metaAccessToken: 'x', metaAdAccountId: 'act_500', adAccountName: 'Shared', adAccountSource: 'stored' };
+    takeMetaAccountChoice(parsed, { now: NOW });
+    writeLikeMain(store, 'motion', parsed);
+  }
+  assert.strictEqual(store.motion.metaAdAccountSource, 'user-choice');
+  assert.strictEqual(store.motion.metaAdAccountSelectedAt, 'T0');
+});
+
+test('stickyMetaAccountAudit: only a different id or an explicit choice changes the source', () => {
+  const ex = (source) => ({ metaAdAccountId: 'act_500', metaAdAccountSource: source, metaAdAccountSelectedAt: 'T0' });
+  const up = (id, source) => ({ metaAdAccountId: id, metaAdAccountSource: source, metaAdAccountSelectedAt: 'T1' });
+  const s = (e, u) => { const r = stickyMetaAccountAudit(e, u); return `${r.metaAdAccountSource}@${r.metaAdAccountSelectedAt}`; };
+  assert.strictEqual(s(ex('user-choice'), up('act_500', 'stored')), 'user-choice@T0');
+  assert.strictEqual(s(ex('user-choice'), up('500', 'stored')), 'user-choice@T0', 'act_ prefix is ignored');
+  assert.strictEqual(s(ex('user-choice'), up('act_500', 'assistant-explicit-id')), 'user-choice@T0', 'never downgraded by an assistant pin');
+  assert.strictEqual(s(ex('assistant-explicit-id'), up('act_500', 'stored')), 'assistant-explicit-id@T0');
+  assert.strictEqual(s(ex('name-exact'), up('act_500', 'stored')), 'name-exact@T0');
+  assert.strictEqual(s(ex('user-choice'), up('act_500', 'user-choice')), 'user-choice@T1', 'an explicit new choice refreshes');
+  assert.strictEqual(s(ex('assistant-explicit-id'), up('act_500', 'user-choice')), 'user-choice@T1');
+  assert.strictEqual(s(ex('name-exact'), up('act_500', 'assistant-explicit-id')), 'assistant-explicit-id@T1');
+  assert.strictEqual(s(ex('user-choice'), up('act_600', 'stored')), 'stored@T1', 'a different id always records the new source');
+  assert.strictEqual(s({ metaAdAccountId: 'act_500' }, up('act_500', 'stored')), 'stored@T1', 'legacy config without a source');
+  const pending = { metaAccountChoicePending: 'stored-shared' };
+  assert.strictEqual(stickyMetaAccountAudit(ex('user-choice'), pending), pending, 'non-binding writes pass through');
+});
+
+test('writeBrandTokens applies stickyMetaAccountAudit before merging', () => {
+  const src = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8');
+  const fn = src.slice(src.indexOf('function writeBrandTokens('), src.indexOf('function migratePerBrand('));
+  assert.match(fn, /Object\.assign\(existing, stickyMetaAccountAudit\(existing, tokens\)\)/);
+});
+
+test('brandless discovery never writes the audit keys to the global config', () => {
+  const plan = planMetaDiscoverPersist({ adAccountId: 'act_1', adAccountName: 'A', adAccountMatched: true, adAccountSource: 'name-exact' }, { now: NOW });
+  const g = withoutMetaAccountAudit(plan.updates);
+  for (const k of META_ACCOUNT_AUDIT_KEYS) assert.ok(!(k in g), k);
+  assert.strictEqual(g.metaAdAccountId, 'act_1');
+  const main = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8');
+  assert.match(main, /Object\.assign\(cfg, withoutMetaAccountAudit\(updates\)\)/);
+  const tools = fs.readFileSync(path.join(__dirname, 'mcp-tools.js'), 'utf8');
+  assert.match(tools, /Object\.assign\(cfg, withoutMetaAccountAudit\(plan\.updates\)\)/);
+});
+
+test('stored-not-visible picker offers a different Facebook login through the tile sign-in', () => {
+  const r = fs.readFileSync(path.join(__dirname, 'renderer.js'), 'utf8');
+  const modal = r.slice(r.indexOf('function showMetaAccountChoiceModal('), r.indexOf('function showApplovinApiKeyModal('));
+  assert.match(modal, /reason === 'stored-not-visible' && metaTileEl\(\)/);
+  assert.match(modal, /Sign in with a different Facebook login/);
+  assert.match(modal, /dismiss\(\); startMetaSignInFromPicker\(\);/);
+  assert.match(modal, /dismiss = showModal\(\{/);
+  // No subprocess or IPC on that click: only the tile click path (runOAuth).
+  const helper = r.slice(r.indexOf('function startMetaSignInFromPicker('), r.indexOf('function showMetaAccountChoiceModal('));
+  assert.doesNotMatch(helper, /merlin\.|await /);
+  assert.match(helper, /try \{ tile\.click\(\); \} finally \{ delete tile\.dataset\.forceSignIn; \}/);
+  assert.match(r, /tile\.dataset\.connStatus === 'needs-account' && tile\.dataset\.forceSignIn !== '1'/);
 });

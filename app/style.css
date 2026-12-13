@@ -1802,6 +1802,7 @@ body{transition:padding-right var(--dur-med) var(--ease)}
 .meta-account-choice-name{font-weight:600}
 .meta-account-choice-meta{font-size:var(--fs-2xs);opacity:.75}
 .meta-account-choice-manual{display:flex;flex-direction:column;gap:4px;margin-top:12px;font-size:var(--fs-2xs);opacity:.9}
+.meta-account-choice-relogin{margin-top:12px;padding:0;border:0;background:transparent;color:var(--accent);font-size:var(--fs-2xs);text-decoration:underline;cursor:pointer}
 .magic-tile.needs-brand{
   border-color:rgba(251,191,36,.22);
   background:rgba(251,191,36,.05);

@@ -6790,7 +6790,9 @@ document.addEventListener('click', async (e) => {
 
   // Meta signed in but no ad account chosen for this brand (2026-12, motion):
   // the click re-opens the account picker instead of a whole new sign-in.
-  if (platform === 'meta' && tile.dataset.connStatus === 'needs-account') {
+  // forceSignIn: set for one synchronous click by the picker's "sign in with
+  // a different Facebook login" action (startMetaSignInFromPicker).
+  if (platform === 'meta' && tile.dataset.connStatus === 'needs-account' && tile.dataset.forceSignIn !== '1') {
     openMetaAccountPicker(activeBrand);
     return;
   }
@@ -7362,6 +7364,20 @@ async function openMetaAccountPicker(activeBrand) {
   loadConnections();
 }
 
+function metaTileEl() {
+  try { return document.querySelector('.magic-tile[data-platform="meta"]'); } catch { return null; }
+}
+
+// Start a normal Meta sign-in from the picker through the tile click path
+// (in-flight guard, waiting state, cancel, post-exchange picker). The flag
+// only lives for the synchronous dispatch, so it can never stick.
+function startMetaSignInFromPicker() {
+  const tile = metaTileEl();
+  if (!tile) return;
+  tile.dataset.forceSignIn = '1';
+  try { tile.click(); } finally { delete tile.dataset.forceSignIn; }
+}
+
 function showMetaAccountChoiceModal(activeBrand, accounts, reason) {
   const list = Array.isArray(accounts) ? accounts : [];
   const body = document.createElement('div');
@@ -7417,7 +7433,20 @@ function showMetaAccountChoiceModal(activeBrand, accounts, reason) {
   manualLabel.appendChild(manual);
   body.appendChild(manualLabel);
 
-  showModal({
+  // stored-not-visible (2026-12, phase 3): the usual fix is signing in as the
+  // Facebook user who can see the brand account. Reuses the Meta tile sign-in
+  // (fast-open, browser-first in main), so no subprocess on this click path.
+  let dismiss = () => {};
+  if (reason === 'stored-not-visible' && metaTileEl()) {
+    const relogin = document.createElement('button');
+    relogin.type = 'button';
+    relogin.className = 'meta-account-choice-relogin';
+    relogin.textContent = 'Sign in with a different Facebook login';
+    relogin.addEventListener('click', () => { dismiss(); startMetaSignInFromPicker(); });
+    body.appendChild(relogin);
+  }
+
+  dismiss = showModal({
     title: 'Meta: Which ad account is this brand\'s?',
     bodyNode: body,
     confirmLabel: 'Use this account',

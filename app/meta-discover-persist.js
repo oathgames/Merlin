@@ -178,7 +178,63 @@ function takeMetaAccountChoice(parsed, opts = {}) {
   return { needsAccountChoice: false };
 }
 
+// Brand-config keys that describe HOW and WHEN the brand's ad account was
+// bound. Brand-scoped (BRAND_KEYS, Go brandScopedKeys) and cleared on Meta
+// disconnect; never written to the global config.
+const META_ACCOUNT_AUDIT_KEYS = ['metaAdAccountSource', 'metaAdAccountSelectedAt', 'metaAccountChoicePending'];
+
+/** A copy of updates without the audit keys (brandless / global writes). */
+function withoutMetaAccountAudit(updates) {
+  const out = { ...(updates || {}) };
+  for (const k of META_ACCOUNT_AUDIT_KEYS) delete out[k];
+  return out;
+}
+
+// Confirmation strength of a recorded source. Only an explicit choice ranks.
+const CONFIRMED_RANK = { 'user-choice': 2, 'assistant-explicit-id': 1 };
+
+function normAccountId(id) {
+  const s = typeof id === 'string' ? id.trim() : '';
+  if (!s || s.startsWith('@@')) return '';
+  return s.startsWith('act_') ? s.slice(4) : s;
+}
+
+/**
+ * REGRESSION GUARD (2026-12, motion, phase 3: stored-shared prompt was not
+ * one-time). Called by writeBrandTokens (main.js), the single brand-config
+ * write every Meta save path goes through, with the brand's config as it is
+ * on disk. When the incoming binding names the SAME ad account id that is
+ * already stored, an existing metaAdAccountSource and metaAdAccountSelectedAt
+ * are kept; only a different id, or an explicit choice at least as strong as
+ * the recorded one ("user-choice" over anything, "assistant-explicit-id" over
+ * anything but "user-choice"), changes them. Before this, a reconnect after
+ * the user picked an account came back as engine source "stored", the write
+ * replaced "user-choice" with "stored", and the engine's stored-shared rule
+ * (meta_account_select.go, which treats only "user-choice" as confirmed)
+ * asked again on the reconnect after that, forever.
+ * Pure: returns a new updates object; never touches the id, page or pixel.
+ */
+function stickyMetaAccountAudit(existing, updates) {
+  if (!updates || typeof updates !== 'object' || typeof updates.metaAdAccountSource !== 'string') return updates;
+  if (!existing || typeof existing !== 'object') return updates;
+  const prevSource = typeof existing.metaAdAccountSource === 'string' ? existing.metaAdAccountSource : '';
+  const prevId = normAccountId(existing.metaAdAccountId);
+  const nextId = normAccountId(updates.metaAdAccountId);
+  if (!prevSource || !prevId || !nextId || prevId !== nextId) return updates;
+  const nextRank = CONFIRMED_RANK[updates.metaAdAccountSource] || 0;
+  const prevRank = CONFIRMED_RANK[prevSource] || 0;
+  if (nextRank > 0 && nextRank >= prevRank) return updates;
+  const out = { ...updates, metaAdAccountSource: prevSource };
+  if (typeof existing.metaAdAccountSelectedAt === 'string' && existing.metaAdAccountSelectedAt) {
+    out.metaAdAccountSelectedAt = existing.metaAdAccountSelectedAt;
+  }
+  return out;
+}
+
 module.exports = {
+  META_ACCOUNT_AUDIT_KEYS,
+  stickyMetaAccountAudit,
+  withoutMetaAccountAudit,
   parseMetaDiscoverOutput,
   planMetaDiscoverPersist,
   mcpAccountChoiceMessage,

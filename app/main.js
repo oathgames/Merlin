@@ -6101,8 +6101,11 @@ ipcMain.handle('discover-meta-ids', async (_, brandName, adAccountIdArg) => {
           if (brandName) {
             writeBrandTokens(brandName, updates);
           } else {
+            // Brandless (legacy single-config): ids and names only. The audit
+            // keys are brand-scoped (BRAND_KEYS); a global copy would read as
+            // every brand being confirmed or pending.
             const cfg = readConfig();
-            Object.assign(cfg, updates);
+            Object.assign(cfg, withoutMetaAccountAudit(updates));
             writeConfig(cfg);
           }
           if (win && !win.isDestroyed()) win.webContents.send('connections-changed');
@@ -6135,7 +6138,7 @@ ipcMain.handle('discover-meta-ids', async (_, brandName, adAccountIdArg) => {
 // helper makes it a one-liner to add a new key to both lists; the
 // cross-check test in oauth-persist.test.js blocks CI if they drift.
 const { vaultScopeFor, planUniversalKeyMigration, resolveKeyScopes } = require('./universal-key-scope');
-const { parseMetaDiscoverOutput, planMetaDiscoverPersist, takeMetaAccountChoice } = require('./meta-discover-persist');
+const { parseMetaDiscoverOutput, planMetaDiscoverPersist, takeMetaAccountChoice, stickyMetaAccountAudit, withoutMetaAccountAudit } = require('./meta-discover-persist');
 
 // persistConfigField is the write half of save-config-field, shared with the
 // verify-then-save tiles (verify-openai-ads-key) so a verified key lands
@@ -9557,6 +9560,11 @@ const BRAND_KEYS = [
   // Never split a name from its id again: if you add a new id key below, add
   // its name key too.
   'adAccountName', 'pageName', 'pixelName',
+  // Account-binding audit keys (2026-12, motion, phase 3): how and when the
+  // brand ad account was selected, and the choose-an-account marker. Per brand
+  // only; a global value would mark every brand confirmed or pending. Mirror
+  // of brandScopedKeys in autocmo-core/vault.go; cleared on Meta disconnect.
+  'metaAdAccountSource', 'metaAdAccountSelectedAt', 'metaAccountChoicePending',
   // metaInstagramUserId was MISSING here until 2026-08-22 while its three
   // siblings (metaAdAccountId, metaPageId, metaPixelId) were all present -
   // the same brand-scoped-key drift class as the mailchimpApiKey and
@@ -10181,7 +10189,11 @@ function writeBrandTokens(brandName, tokens) {
     // Merge with existing brand config
     let existing = {};
     try { existing = JSON.parse(fs.readFileSync(tokenPath, 'utf8')); } catch {}
-    Object.assign(existing, tokens);
+    // REGRESSION GUARD (2026-12, motion, phase 3): a reconnect that keeps the
+    // same Meta ad account must not overwrite a recorded "user-choice" with
+    // "stored", or the stored-shared prompt returns on the next reconnect.
+    // Every Meta save path writes here; see stickyMetaAccountAudit.
+    Object.assign(existing, stickyMetaAccountAudit(existing, tokens));
     // Atomic write: tmp + rename prevents corruption on crash (S11-02)
     const tmpPath = tokenPath + '.tmp';
     fs.writeFileSync(tmpPath, JSON.stringify(existing, null, 2));
@@ -10850,7 +10862,10 @@ ipcMain.handle('disconnect-platform', (_, platform, brandName) => {
       // creators grant layered on this Meta connection: disconnecting Meta
       // drops it too, so a reconnect to a different Meta account never reads
       // Instagram data with the old account's grant.
-      meta: ['metaAccessToken', 'metaAdAccountId', 'metaPageId', 'metaPixelId', 'metaInstagramUserId', 'adAccountName', 'pageName', 'pixelName', 'metaInstagramCreatorsToken', 'metaInstagramCreatorsTokenExpiresAt'],
+      // metaAdAccountSource / metaAdAccountSelectedAt / metaAccountChoicePending
+      // (2026-12) describe the binding being removed; a user-choice left behind
+      // would vouch for whatever account the next connection selects.
+      meta: ['metaAccessToken', 'metaAdAccountId', 'metaPageId', 'metaPixelId', 'metaInstagramUserId', 'adAccountName', 'pageName', 'pixelName', 'metaInstagramCreatorsToken', 'metaInstagramCreatorsTokenExpiresAt', 'metaAdAccountSource', 'metaAdAccountSelectedAt', 'metaAccountChoicePending'],
       // Disconnect ONLY the Instagram creators grant; the Meta ads
       // connection stays.
       meta_instagram: ['metaInstagramCreatorsToken', 'metaInstagramCreatorsTokenExpiresAt'],

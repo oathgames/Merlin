@@ -20,7 +20,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { redactOutput } = require('./mcp-redact');
-const { parseMetaDiscoverOutput, planMetaDiscoverPersist, mcpAccountChoiceMessage } = require('./meta-discover-persist');
+const { parseMetaDiscoverOutput, planMetaDiscoverPersist, mcpAccountChoiceMessage, withoutMetaAccountAudit } = require('./meta-discover-persist');
 const { extractArtifacts } = require('./artifact-parser');
 const envelope = require('./mcp-envelope');
 const errors = require('./mcp-errors');
@@ -1208,8 +1208,9 @@ function buildTools(tool, z, ctx) {
             if (brandName) {
               ctx.writeBrandTokens(brandName, plan.updates);
             } else {
+              // Brandless: never write the brand-scoped audit keys globally.
               const cfg = ctx.readConfig();
-              Object.assign(cfg, plan.updates);
+              Object.assign(cfg, withoutMetaAccountAudit(plan.updates));
               ctx.writeConfig(cfg);
             }
           } catch (e) {

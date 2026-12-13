@@ -103,6 +103,7 @@ test('writeBrandTokens still merges rather than replaces (why the guard is neede
   // but the tests should be revisited deliberately rather than by surprise.
   const fn = MAIN_JS.slice(MAIN_JS.indexOf('function writeBrandTokens'));
   const body = fn.slice(0, fn.indexOf('\n}'));
-  assert.match(body, /Object\.assign\(existing,\s*tokens\)/,
+  // Still a merge with the phase-3 sticky audit filter (meta-discover-persist.js).
+  assert.match(body, /Object\.assign\(existing,\s*(?:stickyMetaAccountAudit\(existing,\s*tokens\)|tokens)\)/,
     'writeBrandTokens is expected to merge onto existing config; if that changed, re-read the lockstep guards in this file');
 });
