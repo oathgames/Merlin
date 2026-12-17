@@ -1,5 +1,5 @@
 {
-  "version": "1.43.0",
+  "version": "1.44.0",
   "updatable": [
     "CLAUDE.md",
     "README.txt",
@@ -134,10 +134,10 @@
     "_doc": "Runtime feature flags read at Electron startup. Do NOT rely on these for security-critical defaults — a stale version.json on an offline client stays at the shipped values. Security-critical changes must land as code pushes with a version bump.",
     "factBinding": true
   },
-  "notes": "Minor: Snapchat ads can now be built end to end in Merlin, including catalog (dynamic product) ads, with new campaigns created paused. Meta adds partnership ads on posts creators made for your brand (with an optional Connect Instagram creators sign-in), ads built from your existing Instagram posts, app install ads, and app install reporting. Meta account selection is safer: Merlin now asks which ad account to use instead of saving a guess, and refuses to create a shared ad set without a budget. Fixed Meta campaign budget optimization (CBO) detection, which had reported every campaign as CBO. Google Ads can now add, pause and review keywords and rename campaigns, and can build AI Max for Search campaigns that keep existing customers out. New Meta prospecting ad sets always exclude your existing customers. Cin7 Omni stores can now connect. Triple Whale reports no longer stall on Merlin's own rate limits, and Klaviyo now correctly recognizes spam-complaint suppressions. Also includes the unreleased 1.41 and 1.42 work: read-only impact.com, ShipStation, Gorgias and Rakuten reporting, YouTube Shorts ads, Google Ads budget edits and brand exclusions, Klaviyo flow email edits, and clearer Meta ad rejection reasons.",
+  "notes": "Minor: Merlin now works with Unity Ads for app install campaigns. Connect with a Unity service account (key ID, secret key and organization ID) and Merlin can create Unity campaigns, which always start paused, set budgets and bids, choose targeting, upload creatives, and show Unity results in reports and the cross-platform dashboard. Before raising a Unity budget or turning a campaign on, Merlin checks the total daily spend across all your live Unity campaigns against your daily and monthly caps. Older Unity organizations that have not moved to Unity's current advertiser API get reporting only.",
   "whatsNew": [
-    "New: build Snapchat ads, including catalog ads, right from Merlin, plus Instagram creator partnership ads and ads from your own Instagram posts on Meta.",
-    "Improved: safer Meta setup that asks which ad account to use, checks budgets before creating ad sets, and correctly tells campaign budget (CBO) campaigns apart.",
-    "New: manage Google Ads keywords and rename campaigns, connect Cin7 Omni, and get steadier Triple Whale reports and accurate Klaviyo suppression lists."
+    "New: connect Unity Ads with a Unity service account and run app install campaigns from Merlin.",
+    "New: create Unity campaigns (always paused first), set budgets and bids, upload creatives, and see Unity results in reports and the dashboard.",
+    "Improved: Unity budget changes and launches are checked against your spend caps using the total across all your live Unity campaigns."
   ]
 }
