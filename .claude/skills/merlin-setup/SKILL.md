@@ -690,6 +690,7 @@ If unsure during setup: default to `channels:online` and continue silently — d
 
 - "set up / onboard / add brand X" / no brands exist → run Setup Flow (section A)
 - "connect Meta / TikTok / Google / Shopify / Stripe / Klaviyo / Amazon / Discord / Slack / Etsy / Reddit / LinkedIn / Threads" → `platform_login` (section C; Threads rides the Meta connection)
+- "connect Unity Ads" (app-install ads for mobile apps) → `platform_login({platform: "unity_ads"})` returns the tile steps; the user pastes Key ID, Secret Key and Organization core ID into the Unity Ads tile, never in chat
 - "change daily budget to $X" → config write via `mcp__merlin__config`
 - "what scheduled tasks are running" → `mcp__scheduled-tasks__list_scheduled_tasks`
 - "turn off daily / optimize / digest" → `mcp__scheduled-tasks__update_scheduled_task({taskId, enabled: false})`
