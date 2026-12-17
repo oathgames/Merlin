@@ -2682,6 +2682,10 @@ const BANNED_API_HOSTS = [
   // AppLovin reporting (MAX publisher + AppDiscovery advertiser). All API calls
   // must route through the binary so rate-limit preflight and key redaction run.
   'r.applovin.com', 'o.applovin.com', 'ms.applovin.com',
+  // Unity Ads (unity_ads.go): management, stats and the legacy probe all live
+  // under services.api.unity.com (substring also covers staging.). Mirror of
+  // block-api-bypass.js.
+  'services.api.unity.com',
   // Postscript SMS — TCPA preflight (quiet hours, consent, 10DLC) is enforced
   // in postscript.go and must never be bypassed by a direct call from the app.
   'api.postscript.io',
@@ -2979,6 +2983,12 @@ function translateTool(toolName, input) {
       'pause-all-spend':             { label: 'Stop all Merlin ad spend for this brand', cost: 'Free , Merlin refuses new spend until you resume; campaigns already running at the platform are unaffected' },
     };
     if (action && translations[action]) return translations[action];
+    // Unity Ads engine actions (2026-12-17, unity-ads): writes get the same
+    // amount-bearing card text as the MCP path; reads are free.
+    if (action && action.startsWith('unity-ads-')) {
+      const unityCard = bashApprovalRoute.unityBashCard(action, input.command);
+      if (unityCard) return unityCard;
+    }
   }
 
   // MCP mailchimp tool — same friendly labels as the Bash path so the
@@ -3007,6 +3017,14 @@ function translateTool(toolName, input) {
       'campaign-set-content': { label: 'Update the content of a Mailchimp campaign', cost: 'Free — does not send' },
     };
     if (mcpMailchimpLabels[input.action]) return mcpMailchimpLabels[input.action];
+  }
+
+  // MCP unity_ads carded writes (2026-12-17, unity-ads): plain-English card
+  // text naming the campaign and what changes, shared with the Bash path.
+  if (toolName === 'mcp__merlin__unity_ads' && input && typeof input.action === 'string') {
+    const approvalPolicy = require('./mcp-approval-policy');
+    const routed = approvalPolicy.UNITY_ADS_ACTION_ROUTE[input.action];
+    if (routed !== 'list') return approvalPolicy.unityAdsCard(input.action, input);
   }
 
   // MCP google_ads keyword-management carded writes (2026-12-08,
@@ -3336,6 +3354,12 @@ async function handleToolApproval(toolName, input, opts) {
         // Names the object (id, plus its name when the args carry one) and the
         // new daily amount; see budgetChangeCard in mcp-approval-policy.js.
         'budget': approvalPolicy.budgetChangeCard(toolName, input),
+        // Unity Ads money writes: the card prints the exact dollar amounts
+        // the engine will send (unityAdsCard in mcp-approval-policy.js).
+        'unity-create-campaign': approvalPolicy.unityAdsCard('create-campaign', input),
+        'unity-budget': approvalPolicy.unityAdsCard('budget', input),
+        'unity-bids': approvalPolicy.unityAdsCard('bids', input),
+        'unity-activate': approvalPolicy.unityAdsCard('activate', input),
       };
       const translated = translations[action] || { label: `Run ${action}`, cost: null };
       // Intent-tool labels override the generic action-based label so the
@@ -3344,7 +3368,8 @@ async function handleToolApproval(toolName, input, opts) {
       // for the per-tool label registry.
       if (intentToolLabel) translated.label = intentToolLabel;
       let budgetDetail = null;
-      if (budgetCtx && budgetCtx.dailyCap > 0 && (action === 'push' || action === 'duplicate' || action === 'budget')) {
+      if (budgetCtx && budgetCtx.dailyCap > 0 && ((action === 'push' || action === 'duplicate' || action === 'budget') ||
+          action === 'unity-create-campaign' || action === 'unity-budget')) {
         const overBudget = budgetCtx.remaining < adBudget;
         if (action === 'push') {
           translated.cost = overBudget
@@ -3602,7 +3627,8 @@ async function handleToolApproval(toolName, input, opts) {
       if (budgetCtx && budgetCtx.dailyCap > 0) {
         const overBudget = budgetCtx.remaining < adBudget;
         // No dailyBudget (snapchat-activate): keep the action's own cost line, not the $5 default.
-        if (parsedBudget != null || BASH_PUSH_ONLY.has(bashAction)) translated.cost = overBudget
+        // Unity Ads keeps its own amount-bearing cost line (bids, caps, total).
+        if ((parsedBudget != null || BASH_PUSH_ONLY.has(bashAction)) && !bashAction.startsWith('unity-ads-')) translated.cost = overBudget
           ? `⚠ Over budget! This ad: $${adBudget}/day`
           : `$${adBudget}/day · Budget cap: $${budgetCtx.dailyCap}/day`;
         budgetDetail = `$${budgetCtx.dailySpent} spent today · $${budgetCtx.dailyCap}/day cap · $${budgetCtx.remaining} remaining`;
@@ -6258,6 +6284,44 @@ ipcMain.handle('verify-openai-ads-key', async (_, apiKey, brandName) => {
   }
   if (win && !win.isDestroyed()) win.webContents.send('connections-changed');
   return { success: true };
+});
+
+// ── Unity Ads tile: verify the service account, then save it ────────
+//
+// Logic and its REGRESSION GUARD live in unity-ads-connect.js (pure, tested in
+// mcp-unity-ads-reachability.test.js). This handler supplies the engine run
+// against a throwaway temp config in .claude/tools/ (deleted right after, so
+// the engine's own writes never land on a real config) and the authoritative
+// save through persistConfigField. Nothing here logs the secret.
+const unityAdsConnect = require('./unity-ads-connect');
+ipcMain.handle('verify-unity-ads-key', async (_, keyIdRaw, secretRaw, orgIdRaw, brandName) => {
+  const pre = unityAdsConnect.validateUnityInputs(keyIdRaw, secretRaw, orgIdRaw);
+  if (pre.error) return { success: false, error: pre.error };
+  const binaryPath = getBinaryPath();
+  try { fs.accessSync(binaryPath); } catch { return { success: false, error: 'Engine not found. Restart Merlin to download it.' }; }
+  try { await maybeHydrateBinaryLicenseToken('unity-ads-verify'); } catch {}
+  const toolsDir = path.join(appRoot, '.claude', 'tools');
+  try { fs.mkdirSync(toolsDir, { recursive: true }); } catch {}
+  const runEngine = (cmd) => new Promise((resolve, reject) => {
+    const tmpPath = path.join(toolsDir, `.merlin-config-tmp-${require('crypto').randomBytes(16).toString('hex')}.json`);
+    try { fs.writeFileSync(tmpPath, '{}', { mode: 0o600 }); } catch (e) { reject(e); return; }
+    const { execFile } = require('child_process');
+    const child = execFile(binaryPath, ['--config', tmpPath, '--cmd', cmd], {
+      timeout: 60000, cwd: appRoot, maxBuffer: 2 * 1024 * 1024,
+    }, (err, stdout, stderr) => {
+      try { fs.unlinkSync(tmpPath); } catch {}
+      activeChildProcesses.delete(child);
+      resolve({ err, stdout: String(stdout || ''), stderr: String(stderr || '') });
+    });
+    activeChildProcesses.add(child);
+  });
+  const res = await unityAdsConnect.verifyAndSaveUnityAds(keyIdRaw, secretRaw, orgIdRaw, brandName, {
+    runEngine,
+    persist: persistConfigField,
+    log: (...a) => console.error(...a),
+  });
+  if (res.success && win && !win.isDestroyed()) win.webContents.send('connections-changed');
+  return res;
 });
 
 // ── Bulk upload (drag-drop + multi-select) ──────────────────────────
@@ -9626,6 +9690,11 @@ const BRAND_KEYS = [
   // OpenAI / ChatGPT Ads — brand-specific BYOK. Mirror of brandScopedKeys in
   // autocmo-core/vault.go.
   'openaiAdsApiKey', 'openaiAdsAccountId',
+  // Unity Ads: brand-specific service account (Key ID + Secret Key), the
+  // organization it belongs to and the default app. Mirror of brandScopedKeys
+  // in autocmo-core/vault.go (parity asserted in
+  // mcp-unity-ads-reachability.test.js).
+  'unityAdsKeyId', 'unityAdsSecretKey', 'unityAdsOrgId', 'unityAdsApplicationId',
   // Rokt — brand-specific BYOK reporting creds. Mirror of brandScopedKeys in
   // autocmo-core/vault.go.
   'roktAppId', 'roktAppSecret', 'roktAccountId',
@@ -10612,6 +10681,19 @@ function getConnections(brandName) {
         : !!oaiKey;
       if (oaiResolved) connected.push({ platform: 'openai_ads', status: 'connected' });
     }
+    // Unity Ads: brand-specific service account; connected only when the Key
+    // ID, Secret Key and Organization core ID all resolve (the tile saves all
+    // three only after unity-ads-verify succeeds).
+    {
+      const unityResolves = (k) => {
+        const v = brandName ? brandCfg[k] : globalCfg[k];
+        if (!v || typeof v !== 'string') return false;
+        return v.startsWith('@@VAULT:') ? !!vaultGet(brandName || '_global', k) : true;
+      };
+      if (['unityAdsKeyId', 'unityAdsSecretKey', 'unityAdsOrgId'].every(unityResolves)) {
+        connected.push({ platform: 'unity_ads', status: 'connected' });
+      }
+    }
     // Rokt — brand-specific BYOK reporting; connected when all three creds are
     // present (App ID + App Secret + Account ID), brand-scoped with @@VAULT
     // placeholder resolution on the secret.
@@ -10932,6 +11014,10 @@ ipcMain.handle('disconnect-platform', (_, platform, brandName) => {
       // OpenAI / ChatGPT Ads — clear the key + resolved account id on disconnect.
       // Mirror of platformVaultKeys["openai_ads"] in autocmo-core/oauth.go.
       openai_ads: ['openaiAdsApiKey', 'openaiAdsAccountId'],
+      // Unity Ads: clear the service account, org, default app and the
+      // detected API generation. Mirror of platformVaultKeys["unity_ads"] in
+      // autocmo-core/oauth.go (plus the plain unityAdsApiGeneration field).
+      unity_ads: ['unityAdsKeyId', 'unityAdsSecretKey', 'unityAdsOrgId', 'unityAdsApplicationId', 'unityAdsApiGeneration'],
       // Rokt — clear all three BYOK creds on disconnect. Mirror of
       // platformVaultKeys["rokt"] in autocmo-core/oauth.go.
       rokt: ['roktAppId', 'roktAppSecret', 'roktAccountId'],

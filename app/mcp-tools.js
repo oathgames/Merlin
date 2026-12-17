@@ -3655,6 +3655,143 @@ function buildTools(tool, z, ctx) {
     },
   }, tool, z, ctx));
 
+  // ── unity_ads ─────────────────────────────────────────────
+  // Unity Ads (Unity Grow) app-install campaigns: unified Advertiser API for
+  // management, Advertising Statistics API v2 for reporting (unity_ads*.go).
+  // Service-account auth (Key ID + Secret Key + Organization core ID), pasted
+  // into the brand-scoped Unity Ads tile and verified before it is saved; it
+  // never travels through chat, so the MCP surface declares no credential
+  // fields and 'verify' only re-tests the saved account.
+  // SPENDS REAL MONEY. Every one of the 11 writes is approval-gated twice: the
+  // engine refuses each without approved:true (requireApproval, listed in
+  // engine-approval-actions.json), and resolveMerlinAction maps each to a
+  // carded host action. create-campaign, budget, bids and activate land on
+  // SPEND_ACTIONS tokens whose card prints the exact dollar amounts; the rest
+  // land on CARDED_DESTRUCTIVE_ACTIONS tokens. None maps to 'push', so none is
+  // eligible for the in-cap auto-approve. Campaigns are created PAUSED.
+  // REGRESSION GUARD (2026-12-17, unity-ads, Hard-Won Rule 23): every input
+  // below is a real Command json tag (main.go), asserted together with the
+  // per-action approval routing in mcp-unity-ads-reachability.test.js. Money
+  // fields are dollars; the engine stores them as strings, so the handler
+  // normalizes numbers to decimal strings before the --cmd JSON is built.
+  const UNITY_ADS_ENGINE = {
+    verify: 'unity-ads-verify', apps: 'unity-ads-apps', campaigns: 'unity-ads-campaigns',
+    campaign: 'unity-ads-campaign', 'create-campaign': 'unity-ads-create-campaign',
+    'update-campaign': 'unity-ads-update-campaign', budget: 'unity-ads-budget',
+    bids: 'unity-ads-bids', targeting: 'unity-ads-targeting', activate: 'unity-ads-activate',
+    pause: 'unity-ads-pause', creatives: 'unity-ads-creatives',
+    'upload-creative': 'unity-ads-upload-creative', packs: 'unity-ads-packs',
+    'create-pack': 'unity-ads-create-pack', 'assign-packs': 'unity-ads-assign-packs',
+    'unassign-packs': 'unity-ads-unassign-packs', insights: 'unity-ads-insights',
+  };
+  const unityDollarString = (v) => {
+    if (v === undefined || v === null || v === '') return undefined;
+    if (typeof v === 'number') return Number.isFinite(v) ? String(v) : undefined;
+    return String(v).trim();
+  };
+  const unityNormalizeMoney = (args) => {
+    const out = { ...args };
+    if (out.unityTotalBudget !== undefined) out.unityTotalBudget = unityDollarString(out.unityTotalBudget);
+    if (Array.isArray(out.unityCountryGroups)) {
+      out.unityCountryGroups = out.unityCountryGroups.map((g) => ({ ...g, dailyLimit: unityDollarString(g && g.dailyLimit) }));
+    }
+    if (Array.isArray(out.unityBids)) {
+      out.unityBids = out.unityBids.map((b) => {
+        const row = { ...b };
+        if (row.bid !== undefined) row.bid = unityDollarString(row.bid);
+        if (row.maxBid !== undefined) row.maxBid = unityDollarString(row.maxBid);
+        return row;
+      });
+    }
+    return out;
+  };
+  // Unity's engine refusals say "pass force:true". Each override below was
+  // refused first, and every forced spend call cards with the override
+  // flagged (main.js FORCE_CARD_NOTE).
+  const UNITY_FORCE_DESC = 'Override a Unity Ads engine refusal that explicitly says to pass force:true. Only set it AFTER that refusal was shown to the user and the user confirmed. Unity uses it for: a bid above the $25 per install or $50 ROAS max bid ceiling (or the brand\'s own), activate or budget when another live Unity campaign has no daily cap (counts that campaign as $0 toward the monthly caps, which can let real spend pass them), creating a campaign, creative or pack whose name already exists, a bids replace that clears every bid, and removing the last creative pack from a live campaign. Never set it on a first attempt. It does not skip the approval card, the spend pause or the daily budget cap.';
+  const UNITY_CONNECT_TEXT = 'Unity Ads connects with a service account, never through chat. In the Unity dashboard open Settings > API management > Service accounts, create one, give it the Advertise API organization roles (Apps, Campaigns, Bids, Budgets, Targeting, Creative Packs) and the Advertise Stats API Viewer role, then create a key. Click the Unity Ads tile in the Connections panel and paste the Key ID, the Secret Key and your Organization core ID (Settings > Organization). Merlin checks them with Unity before saving. Then call mcp__merlin__unity_ads with action "verify" to re-test, or connection_status to check.';
+  tools.push(defineTool({
+    name: 'unity_ads',
+    description: 'Unity Ads: run app-install campaigns on the Unity Ads network (mobile games and apps; for an app that is live in the App Store or Google Play, not for websites or online stores). Reads: verify (re-test the saved service account, report API access and apps), apps (the organization\'s apps), campaigns (list; unityLiveOnly for running ones), campaign (one campaignId with budget, bids and targeting), creatives, packs (creative packs), insights (spend, installs, CPI, D7 revenue and ROAS from Unity reporting, UTC dates, unityBreakdowns campaign/creativePack/country/app/platform). Writes, each refused by the engine without approved:true: create-campaign (always created PAUSED; needs campaignName, unityOptimizationType cpi/roas/appEventConversion, dailyBudget dollars and unityBids per country; spend card), budget (daily budget, total budget or country caps; spend card), bids (per-country bids in dollars, merge or replace; spend card), activate (turn a campaign ON, starts spending; spend card), update-campaign (name, schedule, attribution links), targeting (device, OS, region and source allow or block lists), pause (stops spend, up to 20 campaignIds; the emergency brake, so it runs with no approval card), upload-creative (video, end card or playable files), create-pack, assign-packs and unassign-packs (creative packs on a campaign). update-campaign, targeting, upload-creative, create-pack, assign-packs and unassign-packs show an approval card; an update-campaign that only renames does not. Spend rules the engine enforces: a campaign caps spend with ONE dailyBudget or with unityCountryGroups, never both, so budget refuses a call that sends both; activate and budget add up every live Unity campaign against the monthly caps and refuse when that list cannot be read, or when another live campaign has no daily cap (fix that campaign\'s cap, or force:true counts it as $0 only after the user confirms); an ambiguous create or a Unity server error is re-read and reported as what Unity really holds. Bids above $25 per install or $50 ROAS max bid are refused unless force:true. Organizations still on Unity\'s old dashboard can only be read. connect explains the tile setup.',
+    destructive: true,
+    idempotent: false,
+    preview: false,
+    costImpact: 'spend',
+    brandRequired: true,
+    concurrency: { platform: 'unity_ads' },
+    input: {
+      action: z.enum(['connect', 'verify', 'apps', 'campaigns', 'campaign', 'create-campaign', 'update-campaign', 'budget', 'bids', 'targeting', 'activate', 'pause', 'creatives', 'upload-creative', 'packs', 'create-pack', 'assign-packs', 'unassign-packs', 'insights']).describe('connect = how to connect in the Unity Ads tile. verify/apps/campaigns/campaign/creatives/packs/insights = reads. create-campaign (PAUSED), budget, bids, activate = spend actions, approval card with the dollar amounts. update-campaign, targeting, upload-creative, create-pack, assign-packs, unassign-packs = writes, approval card (a rename-only update-campaign has none). pause = stops spend, no card.'),
+      brand: brandSchema,
+      unityApplicationId: z.string().optional().describe('Unity app UUID to act on. Defaults to the brand\'s saved app, or the organization\'s only app; with several apps and none saved, the engine lists them so you can pick.'),
+      campaignId: z.string().optional().describe('Unity campaign id (24 hex characters). Required for campaign, update-campaign, budget, bids, targeting, activate, pause (one campaign), assign-packs, unassign-packs; optional insights filter.'),
+      campaignIds: z.array(z.string()).optional().describe('pause: up to 20 campaign ids at once (instead of campaignId).'),
+      campaignName: z.string().optional().describe('create-campaign: the campaign name (required, explicit). update-campaign: new name.'),
+      unityOptimizationType: z.enum(['cpi', 'roas', 'appEventConversion']).optional().describe('create-campaign: cpi = pay per install, roas = target return on ad spend, appEventConversion = optimize for an in-app event.'),
+      unityCpiType: z.enum(['manual', 'automaticMaxBid']).optional().describe('create-campaign cpi: manual bids per country, or automaticMaxBid.'),
+      unityRoasType: z.enum(['iap', 'adRevenue', 'hybrid']).optional().describe('create-campaign roas: revenue that counts (in-app purchases, ad revenue, or both).'),
+      unityAppEventType: z.enum(['levelComplete', 'purchase', 'retention']).optional().describe('create-campaign appEventConversion: the event to optimize for.'),
+      unitySdkEventNames: z.array(z.string()).optional().describe('create-campaign appEventConversion: SDK event names that count.'),
+      unityPostInstallWindow: z.enum(['D0', 'D1', 'D3', 'D7', 'D14', 'D28']).optional().describe('create-campaign: post-install window for roas or appEventConversion.'),
+      unityCreativeTesting: z.boolean().optional().describe('create-campaign cpi manual: turn on Unity creative testing.'),
+      unityStart: z.string().optional().describe('create-campaign / update-campaign: start time, RFC 3339 UTC (e.g. 2026-12-20T00:00:00Z).'),
+      unityEnd: z.string().optional().describe('create-campaign / update-campaign: end time, RFC 3339 UTC. update-campaign: an empty string removes the end date.'),
+      dailyBudget: z.coerce.number().optional().describe('Daily budget in DOLLARS. create-campaign: required (Unity campaigns are never uncapped). budget: new daily budget. Checked against maxDailyAdBudget and the monthly caps.'),
+      unityTotalBudget: z.coerce.number().optional().describe('create-campaign / budget: total (lifetime) budget in dollars.'),
+      unityCountryGroups: z.array(z.object({
+        name: z.string().describe('Group name'),
+        countries: z.array(z.string()).describe('ISO country codes, e.g. ["US","CA"]'),
+        dailyLimit: z.coerce.number().describe('Daily cap for this group in dollars'),
+      })).optional().describe('create-campaign / budget: per-country-group daily caps in dollars (instead of one daily budget). budget never switches a campaign between the two cap styles.'),
+      unityBids: z.array(z.object({
+        country: z.string().describe('ISO country code, e.g. US'),
+        bid: z.coerce.number().optional().describe('cpi / appEventConversion: bid in dollars per install or event'),
+        sourceAppId: z.string().optional().describe('cpi: bid for one source app only'),
+        roasTargetPercent: z.coerce.number().optional().describe('roas: target as a percent (150 = 1.5x return)'),
+        maxBid: z.coerce.number().optional().describe('roas: optional maximum bid in dollars'),
+      })).optional().describe('create-campaign (required) / bids: per-country bids. Bids above $25 per install (or $50 ROAS max bid, or the brand\'s own ceiling) are refused unless force:true.'),
+      unityBidMode: z.enum(['merge', 'replace']).optional().describe('bids: merge (default) changes only the listed countries; replace makes this list the full bid set.'),
+      unityTargeting: z.record(z.any()).optional().describe('targeting: Unity targeting object, e.g. {"appleDevice":{"osMinVersion":"15.0"},"blocklistSources":["<source id>"]}. A list you send REPLACES Unity\'s list (an empty list clears it); fields you leave out are unchanged.'),
+      unityAttribution: z.object({
+        clickUrl: z.string().describe('Attribution click URL'),
+        startUrl: z.string().describe('Attribution start (impression) URL'),
+        viewUrl: z.string().optional().describe('Optional view URL'),
+      }).optional().describe('create-campaign / update-campaign: attribution (MMP) tracking links.'),
+      unityPackIds: z.array(z.string()).optional().describe('create-campaign: packs to attach. assign-packs / unassign-packs: the creative pack ids.'),
+      unityCreativeId: z.string().optional().describe('creatives: show one creative.'),
+      unityCreativeName: z.string().optional().describe('upload-creative: the creative name (required).'),
+      unityCreativeKind: z.enum(['video', 'squareEndCard', 'endCardPair', 'playable']).optional().describe('upload-creative: what the files are.'),
+      unityFiles: z.array(z.string()).optional().describe('upload-creative: local file paths. endCardPair = [portrait, landscape].'),
+      unityLanguage: z.string().optional().describe('upload-creative: creative language code (e.g. en).'),
+      unityOrientation: z.enum(['landscape', 'portrait', 'both']).optional().describe('upload-creative playable: orientation.'),
+      unityPackName: z.string().optional().describe('create-pack: the pack name (required).'),
+      unityPackType: z.enum(['video', 'playable', 'video+playable']).optional().describe('create-pack: pack type.'),
+      unityCreativeIds: z.array(z.string()).optional().describe('create-pack: the creative ids in the pack.'),
+      unityAppleProductPageId: z.string().optional().describe('create-pack: optional App Store custom product page id.'),
+      unityAndroidStoreListing: z.string().optional().describe('create-pack: optional Google Play custom store listing.'),
+      unityPackNameFilter: z.string().optional().describe('packs: only packs whose name contains this text.'),
+      unityLiveOnly: z.boolean().optional().describe('campaigns: only running campaigns.'),
+      unityIncludeAttribution: z.boolean().optional().describe('apps: include each app\'s attribution settings.'),
+      startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe('insights: first day, YYYY-MM-DD (UTC), inclusive.'),
+      endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe('insights: last day, YYYY-MM-DD (UTC), inclusive.'),
+      unityBreakdowns: z.array(z.enum(['campaign', 'creativePack', 'country', 'app', 'platform'])).optional().describe('insights: split the numbers by these.'),
+      unityRevenueWindow: z.coerce.number().int().optional().describe('insights: revenue window in days, one of 0, 1, 3, 7, 14, 21, 28 (default 7).'),
+      unityTotals: z.boolean().optional().describe('insights: add a totals row.'),
+      approved: z.boolean().optional().describe('Approval flag for every write (create-campaign, update-campaign, budget, bids, targeting, activate, pause, upload-creative, create-pack, assign-packs, unassign-packs). The engine refuses each without it. Every write except pause and a rename-only update-campaign also shows the user a Merlin approval card. Pass true only when the user asked for that exact change.'),
+      force: z.boolean().optional().describe(UNITY_FORCE_DESC),
+    },
+    // Handler does NOT auto-set args.approved: the binary refuses every write
+    // without it, and the host approval card gates the call first (pause and
+    // a rename-only update-campaign auto-approve, see mcp-approval-policy.js).
+    handler: async (args) => {
+      if (args.action === 'connect') {
+        return { summary: 'Connect Unity Ads', instructions: UNITY_CONNECT_TEXT };
+      }
+      const engineAction = UNITY_ADS_ENGINE[args.action];
+      if (!engineAction) return toEnvelope({ text: `Unknown Unity Ads action "${args.action}".`, error: true });
+      return toEnvelope(await runBinary(ctx, engineAction, unityNormalizeMoney(args)));
+    },
+  }, tool, z, ctx));
+
   // ── reddit_organic + reddit_organic_post ──────────────────
   // Reddit organic prospecting. Split into TWO tools per Gitar review on
   // PR #224: the read+staging surface (scan, draft) is idempotent — same
@@ -4138,7 +4275,7 @@ function buildTools(tool, z, ctx) {
       // (twitter_ads.go) on the same terms.
       // klaviyo stays in the enum because its API-key tile is the active
       // path — the comingSoon branch redirects the user to the tile.
-      platform: z.enum(['meta', 'meta_instagram', 'tiktok', 'google', 'shopify', 'amazon', 'klaviyo', 'slack', 'discord', 'etsy', 'reddit', 'applovin', 'postscript', 'clarity', 'posthog', 'stripe', 'linkedin', 'pinterest', 'triplewhale', 'openai_ads', 'threads', 'quickbooks', 'snapchat', 'twitter', 'yotpo', 'sesami', 'faire', 'shipstation', 'loop_returns', 'cin7', 'gorgias', 'shopify_payments']).describe('Platform to connect'),
+      platform: z.enum(['meta', 'meta_instagram', 'tiktok', 'google', 'shopify', 'amazon', 'klaviyo', 'slack', 'discord', 'etsy', 'reddit', 'applovin', 'postscript', 'clarity', 'posthog', 'stripe', 'linkedin', 'pinterest', 'triplewhale', 'openai_ads', 'unity_ads', 'threads', 'quickbooks', 'snapchat', 'twitter', 'yotpo', 'sesami', 'faire', 'shipstation', 'loop_returns', 'cin7', 'gorgias', 'shopify_payments']).describe('Platform to connect'),
       brand: brandSchema.optional(),
       store: z.string().optional().describe('Shopify store URL or name (for shopify)'),
     },
@@ -4211,6 +4348,9 @@ function buildTools(tool, z, ctx) {
           summary: 'Postscript connects via API key',
           instructions: 'Click the Postscript tile in the Connections panel and paste your API key from app.postscript.io → Settings → API. Then use connection_status to verify.',
         };
+      }
+      if (args.platform === 'unity_ads') {
+        return { summary: 'Unity Ads connects with a service account key', instructions: UNITY_CONNECT_TEXT };
       }
       if (args.platform === 'openai_ads') {
         return {

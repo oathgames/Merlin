@@ -44,6 +44,10 @@
       "sync-shopify",
       "template-delete",
       "tier1-cleanup",
+      "unity-campaign-edit",
+      "unity-creative-write",
+      "unity-pack-assign",
+      "unity-targeting",
       "update-property-settings",
       "update-stream-settings"
     ],
@@ -179,7 +183,11 @@
       "roi-target",
       "search-create",
       "setup",
-      "setup-retargeting"
+      "setup-retargeting",
+      "unity-activate",
+      "unity-bids",
+      "unity-budget",
+      "unity-create-campaign"
     ]
   },
   "budgetCeilings": {
@@ -369,6 +377,10 @@
       "twitterAdAccountId",
       "twitterRefreshToken",
       "twitterUserId",
+      "unityAdsApplicationId",
+      "unityAdsKeyId",
+      "unityAdsOrgId",
+      "unityAdsSecretKey",
       "yotpoAppKey",
       "yotpoSecretKey"
     ]
@@ -5491,6 +5503,7 @@
             "pinterest",
             "triplewhale",
             "openai_ads",
+            "unity_ads",
             "threads",
             "quickbooks",
             "snapchat",
@@ -7191,6 +7204,370 @@
       "annotations": {
         "brandRequired": true,
         "concurrency": {
+          "platform": "unity_ads"
+        },
+        "costImpact": "spend",
+        "destructive": true,
+        "idempotent": false,
+        "preview": false
+      },
+      "description": "Unity Ads: run app-install campaigns on the Unity Ads network (mobile games and apps; for an app that is live in the App Store or Google Play, not for websites or online stores). Reads: verify (re-test the saved service account, report API access and apps), apps (the organization's apps), campaigns (list; unityLiveOnly for running ones), campaign (one campaignId with budget, bids and targeting), creatives, packs (creative packs), insights (spend, installs, CPI, D7 revenue and ROAS from Unity reporting, UTC dates, unityBreakdowns campaign/creativePack/country/app/platform). Writes, each refused by the engine without approved:true: create-campaign (always created PAUSED; needs campaignName, unityOptimizationType cpi/roas/appEventConversion, dailyBudget dollars and unityBids per country; spend card), budget (daily budget, total budget or country caps; spend card), bids (per-country bids in dollars, merge or replace; spend card), activate (turn a campaign ON, starts spending; spend card), update-campaign (name, schedule, attribution links), targeting (device, OS, region and source allow or block lists), pause (stops spend, up to 20 campaignIds; the emergency brake, so it runs with no approval card), upload-creative (video, end card or playable files), create-pack, assign-packs and unassign-packs (creative packs on a campaign). update-campaign, targeting, upload-creative, create-pack, assign-packs and unassign-packs show an approval card; an update-campaign that only renames does not. Spend rules the engine enforces: a campaign caps spend with ONE dailyBudget or with unityCountryGroups, never both, so budget refuses a call that sends both; activate and budget add up every live Unity campaign against the monthly caps and refuse when that list cannot be read, or when another live campaign has no daily cap (fix that campaign's cap, or force:true counts it as $0 only after the user confirms); an ambiguous create or a Unity server error is re-read and reported as what Unity really holds. Bids above $25 per install or $50 ROAS max bid are refused unless force:true. Organizations still on Unity's old dashboard can only be read. connect explains the tile setup.",
+      "input": {
+        "action": {
+          "description": "connect = how to connect in the Unity Ads tile. verify/apps/campaigns/campaign/creatives/packs/insights = reads. create-campaign (PAUSED), budget, bids, activate = spend actions, approval card with the dollar amounts. update-campaign, targeting, upload-creative, create-pack, assign-packs, unassign-packs = writes, approval card (a rename-only update-campaign has none). pause = stops spend, no card.",
+          "enum": [
+            "connect",
+            "verify",
+            "apps",
+            "campaigns",
+            "campaign",
+            "create-campaign",
+            "update-campaign",
+            "budget",
+            "bids",
+            "targeting",
+            "activate",
+            "pause",
+            "creatives",
+            "upload-creative",
+            "packs",
+            "create-pack",
+            "assign-packs",
+            "unassign-packs",
+            "insights"
+          ],
+          "type": "string"
+        },
+        "approved": {
+          "description": "Approval flag for every write (create-campaign, update-campaign, budget, bids, targeting, activate, pause, upload-creative, create-pack, assign-packs, unassign-packs). The engine refuses each without it. Every write except pause and a rename-only update-campaign also shows the user a Merlin approval card. Pass true only when the user asked for that exact change.",
+          "type": "boolean"
+        },
+        "brand": {
+          "pattern": "^[a-z0-9_-]{1,100}$",
+          "type": "string"
+        },
+        "campaignId": {
+          "description": "Unity campaign id (24 hex characters). Required for campaign, update-campaign, budget, bids, targeting, activate, pause (one campaign), assign-packs, unassign-packs; optional insights filter.",
+          "type": "string"
+        },
+        "campaignIds": {
+          "description": "pause: up to 20 campaign ids at once (instead of campaignId).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "campaignName": {
+          "description": "create-campaign: the campaign name (required, explicit). update-campaign: new name.",
+          "type": "string"
+        },
+        "dailyBudget": {
+          "description": "Daily budget in DOLLARS. create-campaign: required (Unity campaigns are never uncapped). budget: new daily budget. Checked against maxDailyAdBudget and the monthly caps.",
+          "type": "number"
+        },
+        "endDate": {
+          "description": "insights: last day, YYYY-MM-DD (UTC), inclusive.",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "type": "string"
+        },
+        "force": {
+          "description": "Override a Unity Ads engine refusal that explicitly says to pass force:true. Only set it AFTER that refusal was shown to the user and the user confirmed. Unity uses it for: a bid above the $25 per install or $50 ROAS max bid ceiling (or the brand's own), activate or budget when another live Unity campaign has no daily cap (counts that campaign as $0 toward the monthly caps, which can let real spend pass them), creating a campaign, creative or pack whose name already exists, a bids replace that clears every bid, and removing the last creative pack from a live campaign. Never set it on a first attempt. It does not skip the approval card, the spend pause or the daily budget cap.",
+          "type": "boolean"
+        },
+        "startDate": {
+          "description": "insights: first day, YYYY-MM-DD (UTC), inclusive.",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "type": "string"
+        },
+        "unityAndroidStoreListing": {
+          "description": "create-pack: optional Google Play custom store listing.",
+          "type": "string"
+        },
+        "unityAppEventType": {
+          "description": "create-campaign appEventConversion: the event to optimize for.",
+          "enum": [
+            "levelComplete",
+            "purchase",
+            "retention"
+          ],
+          "type": "string"
+        },
+        "unityAppleProductPageId": {
+          "description": "create-pack: optional App Store custom product page id.",
+          "type": "string"
+        },
+        "unityApplicationId": {
+          "description": "Unity app UUID to act on. Defaults to the brand's saved app, or the organization's only app; with several apps and none saved, the engine lists them so you can pick.",
+          "type": "string"
+        },
+        "unityAttribution": {
+          "description": "create-campaign / update-campaign: attribution (MMP) tracking links.",
+          "properties": {
+            "clickUrl": {
+              "description": "Attribution click URL",
+              "type": "string"
+            },
+            "startUrl": {
+              "description": "Attribution start (impression) URL",
+              "type": "string"
+            },
+            "viewUrl": {
+              "description": "Optional view URL",
+              "type": "string"
+            }
+          },
+          "required": [
+            "clickUrl",
+            "startUrl"
+          ],
+          "type": "object"
+        },
+        "unityBidMode": {
+          "description": "bids: merge (default) changes only the listed countries; replace makes this list the full bid set.",
+          "enum": [
+            "merge",
+            "replace"
+          ],
+          "type": "string"
+        },
+        "unityBids": {
+          "description": "create-campaign (required) / bids: per-country bids. Bids above $25 per install (or $50 ROAS max bid, or the brand's own ceiling) are refused unless force:true.",
+          "items": {
+            "properties": {
+              "bid": {
+                "description": "cpi / appEventConversion: bid in dollars per install or event",
+                "type": "number"
+              },
+              "country": {
+                "description": "ISO country code, e.g. US",
+                "type": "string"
+              },
+              "maxBid": {
+                "description": "roas: optional maximum bid in dollars",
+                "type": "number"
+              },
+              "roasTargetPercent": {
+                "description": "roas: target as a percent (150 = 1.5x return)",
+                "type": "number"
+              },
+              "sourceAppId": {
+                "description": "cpi: bid for one source app only",
+                "type": "string"
+              }
+            },
+            "required": [
+              "country"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "unityBreakdowns": {
+          "description": "insights: split the numbers by these.",
+          "items": {
+            "enum": [
+              "campaign",
+              "creativePack",
+              "country",
+              "app",
+              "platform"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "unityCountryGroups": {
+          "description": "create-campaign / budget: per-country-group daily caps in dollars (instead of one daily budget). budget never switches a campaign between the two cap styles.",
+          "items": {
+            "properties": {
+              "countries": {
+                "description": "ISO country codes, e.g. [\"US\",\"CA\"]",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "dailyLimit": {
+                "description": "Daily cap for this group in dollars",
+                "type": "number"
+              },
+              "name": {
+                "description": "Group name",
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "countries",
+              "dailyLimit"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "unityCpiType": {
+          "description": "create-campaign cpi: manual bids per country, or automaticMaxBid.",
+          "enum": [
+            "manual",
+            "automaticMaxBid"
+          ],
+          "type": "string"
+        },
+        "unityCreativeId": {
+          "description": "creatives: show one creative.",
+          "type": "string"
+        },
+        "unityCreativeIds": {
+          "description": "create-pack: the creative ids in the pack.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "unityCreativeKind": {
+          "description": "upload-creative: what the files are.",
+          "enum": [
+            "video",
+            "squareEndCard",
+            "endCardPair",
+            "playable"
+          ],
+          "type": "string"
+        },
+        "unityCreativeName": {
+          "description": "upload-creative: the creative name (required).",
+          "type": "string"
+        },
+        "unityCreativeTesting": {
+          "description": "create-campaign cpi manual: turn on Unity creative testing.",
+          "type": "boolean"
+        },
+        "unityEnd": {
+          "description": "create-campaign / update-campaign: end time, RFC 3339 UTC. update-campaign: an empty string removes the end date.",
+          "type": "string"
+        },
+        "unityFiles": {
+          "description": "upload-creative: local file paths. endCardPair = [portrait, landscape].",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "unityIncludeAttribution": {
+          "description": "apps: include each app's attribution settings.",
+          "type": "boolean"
+        },
+        "unityLanguage": {
+          "description": "upload-creative: creative language code (e.g. en).",
+          "type": "string"
+        },
+        "unityLiveOnly": {
+          "description": "campaigns: only running campaigns.",
+          "type": "boolean"
+        },
+        "unityOptimizationType": {
+          "description": "create-campaign: cpi = pay per install, roas = target return on ad spend, appEventConversion = optimize for an in-app event.",
+          "enum": [
+            "cpi",
+            "roas",
+            "appEventConversion"
+          ],
+          "type": "string"
+        },
+        "unityOrientation": {
+          "description": "upload-creative playable: orientation.",
+          "enum": [
+            "landscape",
+            "portrait",
+            "both"
+          ],
+          "type": "string"
+        },
+        "unityPackIds": {
+          "description": "create-campaign: packs to attach. assign-packs / unassign-packs: the creative pack ids.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "unityPackName": {
+          "description": "create-pack: the pack name (required).",
+          "type": "string"
+        },
+        "unityPackNameFilter": {
+          "description": "packs: only packs whose name contains this text.",
+          "type": "string"
+        },
+        "unityPackType": {
+          "description": "create-pack: pack type.",
+          "enum": [
+            "video",
+            "playable",
+            "video+playable"
+          ],
+          "type": "string"
+        },
+        "unityPostInstallWindow": {
+          "description": "create-campaign: post-install window for roas or appEventConversion.",
+          "enum": [
+            "D0",
+            "D1",
+            "D3",
+            "D7",
+            "D14",
+            "D28"
+          ],
+          "type": "string"
+        },
+        "unityRevenueWindow": {
+          "description": "insights: revenue window in days, one of 0, 1, 3, 7, 14, 21, 28 (default 7).",
+          "maximum": 9007199254740991,
+          "minimum": -9007199254740991,
+          "type": "integer"
+        },
+        "unityRoasType": {
+          "description": "create-campaign roas: revenue that counts (in-app purchases, ad revenue, or both).",
+          "enum": [
+            "iap",
+            "adRevenue",
+            "hybrid"
+          ],
+          "type": "string"
+        },
+        "unitySdkEventNames": {
+          "description": "create-campaign appEventConversion: SDK event names that count.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "unityStart": {
+          "description": "create-campaign / update-campaign: start time, RFC 3339 UTC (e.g. 2026-12-20T00:00:00Z).",
+          "type": "string"
+        },
+        "unityTargeting": {
+          "additionalProperties": {},
+          "description": "targeting: Unity targeting object, e.g. {\"appleDevice\":{\"osMinVersion\":\"15.0\"},\"blocklistSources\":[\"<source id>\"]}. A list you send REPLACES Unity's list (an empty list clears it); fields you leave out are unchanged.",
+          "propertyNames": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "unityTotalBudget": {
+          "description": "create-campaign / budget: total (lifetime) budget in dollars.",
+          "type": "number"
+        },
+        "unityTotals": {
+          "description": "insights: add a totals row.",
+          "type": "boolean"
+        }
+      },
+      "name": "unity_ads"
+    },
+    {
+      "annotations": {
+        "brandRequired": true,
+        "concurrency": {
           "platform": "[function]"
         },
         "costImpact": "generation",
@@ -7540,12 +7917,12 @@
       "owner": "ryan"
     },
     {
-      "bodyBytes": 47395,
-      "bodySha256": "e74e5d0f69b5e9079480261fde6fa9ba08b75da784d828dc60f08ada91a2acb6",
+      "bodyBytes": 48456,
+      "bodySha256": "1753cad66633e9d93914cb8db65b12efab68f485c16e42703bbac0b8401cf05b",
       "bytes_justification": "~30KB — this skill is the strategic core of Merlin's paid media brain. It covers seven ad platforms (Meta/TikTok/Google/Amazon/Reddit/LinkedIn/Etsy) plus margin-derived target ROAS, a statistical Promotion Gate, fatigue/frequency rules, CBO vs ABO scale logic, Decision Fact emission contract (kill/scale chain into merlin-daily), and platform-specific playbooks (Google brand-vs-non-brand, TikTok Spark Ads, etc.). Splitting by platform would duplicate the shared triage/Promotion Gate/margin/decision-fact sections and hide cross-platform reasoning (e.g. moving a Meta winner into TikTok Spark). Kept inside the Tier C 50KB budget.",
-      "description": "Use when the user wants to push, publish, pause, kill, scale, duplicate, activate, lookalike, retarget, or set up paid ads on Meta, TikTok, Google Ads, Amazon, Reddit, LinkedIn, Pinterest, or Etsy. Also covers ad performance decisions (margin-derived target ROAS, Promotion Gate with Mann-Whitney U, kill thresholds, CBO vs ABO scale rules, frequency-based fatigue detection), budget caps, the daily Meta autonomous loop (merlin-daily → merlin-optimize → merlin-digest), ad intelligence rules (70/15/10 split, hook archetypes, format diversity, learning phase gate, attribution windows), and platform-specific playbooks (Meta ASC/CBO, TikTok Spark Ads, Google Ads brand/non-brand split + PMax hygiene).",
+      "description": "Use when the user wants to push, publish, pause, kill, scale, duplicate, activate, lookalike, retarget, or set up paid ads on Meta, TikTok, Google Ads, Amazon, Reddit, LinkedIn, Pinterest, Etsy, or Unity Ads (app-install campaigns). Also covers ad performance decisions (margin-derived target ROAS, Promotion Gate with Mann-Whitney U, kill thresholds, CBO vs ABO scale rules, frequency-based fatigue detection), budget caps, the daily Meta autonomous loop (merlin-daily → merlin-optimize → merlin-digest), ad intelligence rules (70/15/10 split, hook archetypes, format diversity, learning phase gate, attribution windows), and platform-specific playbooks (Meta ASC/CBO, TikTok Spark Ads, Google Ads brand/non-brand split + PMax hygiene).",
       "dir": "merlin-ads",
-      "frontmatterSha256": "a91a9fe7731d35223b2fcd2f819b8df8c06dd6dff6664b1044d3bf9aee2ffc95",
+      "frontmatterSha256": "6f3e2a4b7267a05f4cd5e7cf2a329c072bffe8f651eeedbddf4a216e4e24185d",
       "name": "merlin-ads",
       "owner": "ryan"
     },
@@ -7607,8 +7984,8 @@
       "owner": "ryan"
     },
     {
-      "bodyBytes": 42146,
-      "bodySha256": "17b0a014477a5a39cd956d673f31be5e0c982e81d36a3efb6d5083d41b7a738c",
+      "bodyBytes": 42371,
+      "bodySha256": "d6e5bae83270220d76c9830ecc6276d19cbfcd4927fa4ece6618cc0b404b3e66",
       "bytes_justification": "38KB — setup is loaded only on first run per brand (rare), carries multi-step scheduled-task prompts that must stay verbatim, and halving it would force a second skill file and double-load on onboarding. Keep as one monolithic file.",
       "description": "Use when no brand exists in assets/brands/ (first-run), the user says set up / onboard / add a new brand, the user wants to connect a platform (Meta, TikTok, Google, Shopify, Stripe, Klaviyo, Amazon, Discord, Slack, Etsy, Reddit, LinkedIn, Threads), or the user asks about scheduled tasks (merlin-daily, merlin-optimize, merlin-digest, merlin-memory). Covers website scrape, vertical detection, brand.md / memory.md scaffolding, WOW-moment product import, background competitor discovery, daily / optimize / digest / memory task creation, OAuth flows, Stripe read-only scope preference, and the \"never ask for manual tokens\" rule.",
       "dir": "merlin-setup",
@@ -7714,6 +8091,7 @@
       "app/mcp-server.js",
       "app/mcp-tools.js",
       "app/universal-key-scope.js",
+      "app/unity-ads-connect.js",
       "app/mcp-ipc-endpoint.js",
       "app/mcp-call-origin.js",
       "app/merlin-mcp-shim.js",

@@ -190,6 +190,11 @@ const TOOL_ROUTING = [
     // openai-ads-*. connect is JS-only (returns instructions) → exempt.
     exemptions: ['connect'],
   },
+  { name: 'unity_ads', prefix: 'unity-ads',
+    // every action maps 1:1 to unity-ads-<action>. connect is JS-only
+    // (returns the tile instructions, no engine call) → exempt.
+    exemptions: ['connect'],
+  },
   // setup/verify/status/report/publishers/transactions/export → rakuten-<action> 1:1;
   // connect is JS-only (returns instructions, no engine call).
   { name: 'rakuten', prefix: 'rakuten', exemptions: ['connect'] },

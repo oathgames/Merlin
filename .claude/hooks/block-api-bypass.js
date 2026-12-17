@@ -72,6 +72,15 @@ const BANNED_HOSTS = [
   // validation + recordActiveSpend); a direct curl/WebFetch would bypass the
   // spend safety rails + rate-limit preflight and could leak the Bearer key.
   'api.ads.openai.com',
+  // Unity Ads (Unity Grow): app-install campaigns. Management (unified
+  // Advertiser API), reporting (Stats API v2) and the legacy migration probe
+  // all live under services.api.unity.com; the substring also covers the
+  // staging.services.api.unity.com sibling. Every call MUST go through
+  // unity_ads.go (PreflightCheck, approval, budget and bid ceilings); a
+  // direct curl/WebFetch would bypass them and leak the Basic-auth service
+  // account key. Merlin uses no other Unity Services API, so blocking the
+  // whole host is intended.
+  'services.api.unity.com',
   // Rokt — post-transaction ad network reporting (read-only). The OAuth token
   // exchange + Query API reporting both live under api.rokt.com. Every call MUST
   // go through rokt.go (PreflightCheck + RecordSuccess; resolves the brand's

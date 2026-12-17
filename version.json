@@ -68,6 +68,7 @@
     "app/mcp-server.js",
     "app/mcp-tools.js",
     "app/universal-key-scope.js",
+    "app/unity-ads-connect.js",
     "app/mcp-ipc-endpoint.js",
     "app/mcp-call-origin.js",
     "app/merlin-mcp-shim.js",

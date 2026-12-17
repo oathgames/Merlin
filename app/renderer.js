@@ -4278,7 +4278,7 @@ const PLATFORM_DISPLAY_NAMES = {
   foreplay: 'Foreplay',
   applovin: 'AppLovin', postscript: 'Postscript',
   triplewhale: 'Triple Whale',
-  openai_ads: 'OpenAI Ads',
+  openai_ads: 'OpenAI Ads', unity_ads: 'Unity Ads',
   rokt: 'Rokt',
   rakuten: 'Rakuten Advertising',
   impact: 'impact.com',
@@ -4321,7 +4321,7 @@ const VERTICAL_PROFILES = {
     primaryKPI: 'revenue',
     defaultRevenueConnector: 'shopify',
     hasShoppableCatalog: true,
-    integrations: ['meta','tiktok','shopify','stripe','klaviyo','mailchimp','postscript','google','pinterest','amazon','reddit','etsy','snapchat','twitter','linkedin','openai_ads','triplewhale','rokt', 'rakuten', 'impact', 'clarity', 'posthog', 'alia', 'yotpo', 'sesami', 'faire', 'quickbooks', 'shopify_payments', 'shipstation', 'loop_returns', 'cin7', 'gorgias', ...BASE_CREATIVE_TOOLS],
+    integrations: ['meta','tiktok','shopify','stripe','klaviyo','mailchimp','postscript','google','pinterest','amazon','reddit','etsy','snapchat','twitter','linkedin','openai_ads','unity_ads','triplewhale','rokt', 'rakuten', 'impact', 'clarity', 'posthog', 'alia', 'yotpo', 'sesami', 'faire', 'quickbooks', 'shopify_payments', 'shipstation', 'loop_returns', 'cin7', 'gorgias', ...BASE_CREATIVE_TOOLS],
   },
   saas: {
     key: 'saas',
@@ -4332,7 +4332,7 @@ const VERTICAL_PROFILES = {
     primaryKPI: 'MRR',
     defaultRevenueConnector: 'stripe',
     hasShoppableCatalog: false,
-    integrations: ['meta','google','linkedin','stripe','klaviyo','mailchimp','reddit','twitter','openai_ads', 'clarity', 'posthog', 'alia', ...BASE_CREATIVE_TOOLS],
+    integrations: ['meta','google','linkedin','stripe','klaviyo','mailchimp','reddit','twitter','openai_ads','unity_ads', 'clarity', 'posthog', 'alia', ...BASE_CREATIVE_TOOLS],
   },
   games: {
     key: 'games',
@@ -4343,7 +4343,7 @@ const VERTICAL_PROFILES = {
     primaryKPI: 'installs',
     defaultRevenueConnector: 'stripe',
     hasShoppableCatalog: false,
-    integrations: ['meta','tiktok','google','applovin','stripe','reddit','snapchat','twitter','openai_ads', 'clarity', 'posthog', 'alia', ...BASE_CREATIVE_TOOLS],
+    integrations: ['meta','tiktok','google','applovin','stripe','reddit','snapchat','twitter','openai_ads','unity_ads', 'clarity', 'posthog', 'alia', ...BASE_CREATIVE_TOOLS],
   },
   creator: {
     key: 'creator',
@@ -4354,7 +4354,7 @@ const VERTICAL_PROFILES = {
     primaryKPI: 'enrollments',
     defaultRevenueConnector: 'stripe',
     hasShoppableCatalog: false,
-    integrations: ['meta','tiktok','google','twitter','reddit','klaviyo','mailchimp','postscript','stripe','openai_ads', 'clarity', 'posthog', 'alia', ...BASE_CREATIVE_TOOLS],
+    integrations: ['meta','tiktok','google','twitter','reddit','klaviyo','mailchimp','postscript','stripe','openai_ads','unity_ads', 'clarity', 'posthog', 'alia', ...BASE_CREATIVE_TOOLS],
   },
   local: {
     key: 'local',
@@ -4365,7 +4365,7 @@ const VERTICAL_PROFILES = {
     primaryKPI: 'leads',
     defaultRevenueConnector: '',
     hasShoppableCatalog: false,
-    integrations: ['meta','google','reddit','openai_ads', 'clarity', 'posthog', 'alia', ...BASE_CREATIVE_TOOLS],
+    integrations: ['meta','google','reddit','openai_ads','unity_ads', 'clarity', 'posthog', 'alia', ...BASE_CREATIVE_TOOLS],
   },
   agency: {
     key: 'agency',
@@ -4376,7 +4376,7 @@ const VERTICAL_PROFILES = {
     primaryKPI: 'qualified leads',
     defaultRevenueConnector: 'stripe',
     hasShoppableCatalog: false,
-    integrations: ['linkedin','meta','google','twitter','reddit','stripe','klaviyo','mailchimp','openai_ads', 'clarity', 'posthog', 'alia', ...BASE_CREATIVE_TOOLS],
+    integrations: ['linkedin','meta','google','twitter','reddit','stripe','klaviyo','mailchimp','openai_ads','unity_ads', 'clarity', 'posthog', 'alia', ...BASE_CREATIVE_TOOLS],
   },
   b2b: {
     key: 'b2b',
@@ -4387,7 +4387,7 @@ const VERTICAL_PROFILES = {
     primaryKPI: 'pipeline',
     defaultRevenueConnector: 'stripe',
     hasShoppableCatalog: false,
-    integrations: ['linkedin','google','meta','twitter','reddit','stripe','openai_ads', 'clarity', 'posthog', 'alia', ...BASE_CREATIVE_TOOLS],
+    integrations: ['linkedin','google','meta','twitter','reddit','stripe','openai_ads','unity_ads', 'clarity', 'posthog', 'alia', ...BASE_CREATIVE_TOOLS],
   },
 };
 
@@ -7740,6 +7740,71 @@ function showShipStationConnectModal(activeBrand) {
   });
 }
 
+// Unity Ads connect modal (2026-12-17, unity-ads): three chained steps (Key
+// ID -> Secret Key -> Organization core ID), then verify-then-save through the
+// engine (verify-unity-ads-key in main.js). Nothing is stored until Unity
+// accepts all three. Unity Ads is for app-install campaigns; the copy says so
+// up front so a store-only brand knows what the tile is for. Errors pass
+// through friendlyErrorPlain (Rule 6).
+const UNITY_ADS_ROLES_TEXT = 'Give the service account the Advertise API organization roles (Apps, Campaigns, Bids, Budgets, Targeting, Creative Packs) and the Advertise Stats API Viewer role. For reports only, Advertise API Viewer plus Advertise Stats API Viewer is enough.';
+function showUnityAdsConnectModal(activeBrand) {
+  showModal({
+    title: 'Unity Ads: Key ID',
+    body: 'Unity Ads runs app-install campaigns for mobile games and apps. In the Unity dashboard open Settings, then API management, then Service accounts, and create a service account. ' + UNITY_ADS_ROLES_TEXT + ' Then click Add key and paste the Key ID here. (Step 1 of 3)',
+    inputPlaceholder: 'Unity service account Key ID',
+    confirmLabel: 'Next',
+    cancelLabel: 'Cancel',
+    onConfirm: async (v1) => {
+      const keyId = (v1 || '').trim();
+      if (!keyId) { showModalError('Enter the Key ID'); throw new Error('validation'); }
+      if (keyId.length > 512) { showModalError('That Key ID looks too long. Paste it exactly as Unity shows it.'); throw new Error('validation'); }
+      setTimeout(() => {
+        showModal({
+          title: 'Unity Ads: Secret Key',
+          body: 'Paste the Secret Key Unity showed when you created the key. Unity shows it only once; if you lost it, add a new key. It is stored encrypted and never shown again. (Step 2 of 3)',
+          inputPlaceholder: 'Unity service account Secret Key',
+          confirmLabel: 'Next',
+          cancelLabel: 'Cancel',
+          onConfirm: async (v2) => {
+            const secret = (v2 || '').trim();
+            if (!secret) { showModalError('Enter the Secret Key'); throw new Error('validation'); }
+            if (secret.length > 2048) { showModalError('That Secret Key looks too long. Paste it exactly as Unity shows it.'); throw new Error('validation'); }
+            setTimeout(() => {
+              showModal({
+                title: 'Unity Ads: Organization core ID',
+                body: 'Last step: in the Unity dashboard open Settings, then Organization, and copy the Organization core ID (a number). Merlin checks all three with Unity before saving. (Step 3 of 3)',
+                inputPlaceholder: 'Organization core ID, for example 1234567890',
+                confirmLabel: 'Verify and save',
+                cancelLabel: 'Cancel',
+                onConfirm: async (v3) => {
+                  const orgId = (v3 || '').trim();
+                  if (!/^[0-9]{1,32}$/.test(orgId)) { showModalError('The Organization core ID is a number. Copy it from Settings, then Organization.'); throw new Error('validation'); }
+                  let vr;
+                  try { vr = await merlin.verifyUnityAdsKey(keyId, secret, orgId, activeBrand); } catch { vr = null; }
+                  if (!(vr && vr.success)) {
+                    showModalError(friendlyErrorPlain((vr && vr.error) || 'Could not verify those Unity details', 'Unity Ads') +
+                      ' To change the Key ID or Secret Key, cancel and click the tile again.');
+                    throw new Error('verify-failed');
+                  }
+                  loadConnections();
+                  const lines = [];
+                  lines.push(vr.appCount === 1 ? 'Unity Ads is connected. Merlin found 1 app and will use it by default.'
+                    : `Unity Ads is connected. Merlin found ${vr.appCount || 0} apps; tell Merlin which one when you make a campaign.`);
+                  if (!vr.reporting) lines.push('Reports are not available yet.');
+                  for (const w of (vr.warnings || [])) lines.push(friendlyErrorPlain(w, 'Unity Ads'));
+                  setTimeout(() => {
+                    showModal({ title: 'Unity Ads connected', body: lines.join(' '), confirmLabel: 'Done', cancelLabel: 'Close' });
+                  }, 0);
+                },
+              });
+            }, 0);
+          },
+        });
+      }, 0);
+    },
+  });
+}
+
 // Cin7 connect modal: a product choice (Cin7 Core or Cin7 Omni), then two
 // chained credential steps. Both products authenticate with two values on
 // every request, so the single-field API_KEY_PLATFORMS modal can't collect
@@ -8065,6 +8130,7 @@ const CUSTOM_CONNECT_HANDLERS = {
   cin7: showCin7ConnectModal,
   gorgias: showGorgiasConnectModal,
   shopify_payments: showShopifyPaymentsConnectModal,
+  unity_ads: showUnityAdsConnectModal,
 };
 
 // Platforms that support a "Use my API key" right-click override. Each entry

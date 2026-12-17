@@ -122,6 +122,17 @@
     "twitter-activate",
     "twitter-campaigns",
     "twitter-kill",
-    "twitter-login"
+    "twitter-login",
+    "unity-ads-activate",
+    "unity-ads-assign-packs",
+    "unity-ads-bids",
+    "unity-ads-budget",
+    "unity-ads-create-campaign",
+    "unity-ads-create-pack",
+    "unity-ads-pause",
+    "unity-ads-targeting",
+    "unity-ads-unassign-packs",
+    "unity-ads-update-campaign",
+    "unity-ads-upload-creative"
   ]
 }
