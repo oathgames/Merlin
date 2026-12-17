@@ -159,6 +159,10 @@ const ENGINE_GATED_EXEMPT = Object.freeze({
   'snapchat-create-creative': 'Creates an unattached creative. No spend and nothing is served until an ad uses it; the MCP snapchat tool auto-approves it.',
   'snapchat-create-product-set': 'Creates a catalog product set. No spend and nothing is served; the MCP snapchat tool auto-approves it.',
   'snapchat-create-dynamic-template': 'Creates a catalog ad template. No spend and nothing is served; the MCP snapchat tool auto-approves it.',
+  // Unity Ads (2026-12-17, unity-ads): same classes as the snapchat rows.
+  'unity-ads-pause': KILL_POLICY,
+  'unity-ads-upload-creative': 'Uploads creative files to the Unity organization. No spend and nothing is served until a campaign uses them (snapchat-upload-media class).',
+  'unity-ads-create-pack': 'Creates an unattached creative pack. No spend and nothing is served until a campaign uses it (snapchat-create-creative class).',
   'reddit-prospect-post': 'Carded by its own branch in main.js handleToolApproval (REDDIT ORGANIC POST), which runs before these tiers.',
 });
 
@@ -180,12 +184,15 @@ const ENGINE_GATED_EXEMPT = Object.freeze({
 // dollars). The card auto-expires in 15 min if ignored.
 const BASH_CARDED_DESTRUCTIVE = new Set([
   'mailchimp-campaign-send', 'mailchimp-campaign-schedule',
-  // Unity Ads non-money writes (2026-12-17, unity-ads), each refused by the
-  // engine without approved:true and carded on the MCP path
-  // (CARDED_DESTRUCTIVE_ACTIONS unity-* tokens). Pause cards too: every Unity
-  // write gets a human look on both paths.
-  'unity-ads-update-campaign', 'unity-ads-targeting', 'unity-ads-pause',
-  'unity-ads-upload-creative', 'unity-ads-create-pack',
+  // Unity Ads non-money writes (2026-12-17, unity-ads) that can change what
+  // a live campaign spends on or reaches, carded on the MCP path
+  // (CARDED_DESTRUCTIVE_ACTIONS unity-* tokens). update-campaign cards even
+  // for a rename (the MCP path lets a name-only edit through): one engine
+  // action also moves the schedule and tracking links, and the shell text
+  // cannot prove which fields Go will bind. Pause, upload-creative and
+  // create-pack are in ENGINE_GATED_EXEMPT, like snapchat-kill,
+  // snapchat-upload-media and snapchat-create-creative.
+  'unity-ads-update-campaign', 'unity-ads-targeting',
   'unity-ads-assign-packs', 'unity-ads-unassign-packs',
   'mailchimp-automation-pause', 'mailchimp-automation-start',
   // Same bypass shape for the Merchant Center catalog push: the MCP

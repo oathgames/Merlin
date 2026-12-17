@@ -47,7 +47,6 @@
       "unity-campaign-edit",
       "unity-creative-write",
       "unity-pack-assign",
-      "unity-pause",
       "unity-targeting",
       "update-property-settings",
       "update-stream-settings"
@@ -7212,10 +7211,10 @@
         "idempotent": false,
         "preview": false
       },
-      "description": "Unity Ads: run app-install campaigns on the Unity Ads network (mobile games and apps; for an app that is live in the App Store or Google Play, not for websites or online stores). Reads: verify (re-test the saved service account, report API access and apps), apps (the organization's apps), campaigns (list; unityLiveOnly for running ones), campaign (one campaignId with budget, bids and targeting), creatives, packs (creative packs), insights (spend, installs, CPI, D7 revenue and ROAS from Unity reporting, UTC dates, unityBreakdowns campaign/creativePack/country/app/platform). Writes, every one shown on an approval card first and refused by the engine without approved:true: create-campaign (always created PAUSED; needs campaignName, unityOptimizationType cpi/roas/appEventConversion, dailyBudget dollars and unityBids per country; spend card), budget (daily budget, total budget or country caps; spend card), bids (per-country bids in dollars, merge or replace; spend card), activate (turn a campaign ON, starts spending; spend card), update-campaign (name, schedule, attribution links), targeting (device, OS, region and source allow or block lists), pause (stops spend, up to 20 campaignIds), upload-creative (video, end card or playable files), create-pack, assign-packs and unassign-packs (creative packs on a campaign). Bids above $25 per install or $50 ROAS max bid are refused unless force:true. Organizations still on Unity's old dashboard can only be read. connect explains the tile setup.",
+      "description": "Unity Ads: run app-install campaigns on the Unity Ads network (mobile games and apps; for an app that is live in the App Store or Google Play, not for websites or online stores). Reads: verify (re-test the saved service account, report API access and apps), apps (the organization's apps), campaigns (list; unityLiveOnly for running ones), campaign (one campaignId with budget, bids and targeting), creatives, packs (creative packs), insights (spend, installs, CPI, D7 revenue and ROAS from Unity reporting, UTC dates, unityBreakdowns campaign/creativePack/country/app/platform). Writes, each refused by the engine without approved:true: create-campaign (always created PAUSED; needs campaignName, unityOptimizationType cpi/roas/appEventConversion, dailyBudget dollars and unityBids per country; spend card), budget (daily budget, total budget or country caps; spend card), bids (per-country bids in dollars, merge or replace; spend card), activate (turn a campaign ON, starts spending; spend card), update-campaign (name, schedule, attribution links), targeting (device, OS, region and source allow or block lists), pause (stops spend, up to 20 campaignIds; the emergency brake, so it runs with no approval card), upload-creative (video, end card or playable files), create-pack, assign-packs and unassign-packs (creative packs on a campaign). update-campaign, targeting, upload-creative, create-pack, assign-packs and unassign-packs show an approval card; an update-campaign that only renames does not. Spend rules the engine enforces: a campaign caps spend with ONE dailyBudget or with unityCountryGroups, never both, so budget refuses a call that sends both; activate and budget add up every live Unity campaign against the monthly caps and refuse when that list cannot be read, or when another live campaign has no daily cap (fix that campaign's cap, or force:true counts it as $0 only after the user confirms); an ambiguous create or a Unity server error is re-read and reported as what Unity really holds. Bids above $25 per install or $50 ROAS max bid are refused unless force:true. Organizations still on Unity's old dashboard can only be read. connect explains the tile setup.",
       "input": {
         "action": {
-          "description": "connect = how to connect in the Unity Ads tile. verify/apps/campaigns/campaign/creatives/packs/insights = reads. create-campaign (PAUSED), budget, bids, activate = spend actions, approval card with the dollar amounts. update-campaign, targeting, pause, upload-creative, create-pack, assign-packs, unassign-packs = writes, approval card.",
+          "description": "connect = how to connect in the Unity Ads tile. verify/apps/campaigns/campaign/creatives/packs/insights = reads. create-campaign (PAUSED), budget, bids, activate = spend actions, approval card with the dollar amounts. update-campaign, targeting, upload-creative, create-pack, assign-packs, unassign-packs = writes, approval card (a rename-only update-campaign has none). pause = stops spend, no card.",
           "enum": [
             "connect",
             "verify",
@@ -7240,7 +7239,7 @@
           "type": "string"
         },
         "approved": {
-          "description": "Approval flag for every write (create-campaign, update-campaign, budget, bids, targeting, activate, pause, upload-creative, create-pack, assign-packs, unassign-packs). The engine refuses each without it, and the Merlin approval card asks the user first. Pass true only when the user asked for that exact change.",
+          "description": "Approval flag for every write (create-campaign, update-campaign, budget, bids, targeting, activate, pause, upload-creative, create-pack, assign-packs, unassign-packs). The engine refuses each without it. Every write except pause and a rename-only update-campaign also shows the user a Merlin approval card. Pass true only when the user asked for that exact change.",
           "type": "boolean"
         },
         "brand": {
@@ -7272,7 +7271,7 @@
           "type": "string"
         },
         "force": {
-          "description": "Override an engine spend guard whose refusal explicitly says \"pass force=true\" (the spend-anomaly guard on a large single-action budget jump, the monthly-cap projection, the landing-page grade gate, the push quality gates). Only set true AFTER that refusal was shown to the user and the user explicitly confirmed the large budget jump is intentional. Never set it on a first attempt. It ALSO bypasses the ad quality gates (forbidden brand words, unverified stats, landing grade), so never set it to get past a copy or creative refusal: fix the ad instead. It does not skip the approval card (which flags the override), the spend-pause flag, or the daily budget cap, and every forced override is logged.",
+          "description": "Override a Unity Ads engine refusal that explicitly says to pass force:true. Only set it AFTER that refusal was shown to the user and the user confirmed. Unity uses it for: a bid above the $25 per install or $50 ROAS max bid ceiling (or the brand's own), activate or budget when another live Unity campaign has no daily cap (counts that campaign as $0 toward the monthly caps, which can let real spend pass them), creating a campaign, creative or pack whose name already exists, a bids replace that clears every bid, and removing the last creative pack from a live campaign. Never set it on a first attempt. It does not skip the approval card, the spend pause or the daily budget cap.",
           "type": "boolean"
         },
         "startDate": {
@@ -7918,8 +7917,8 @@
       "owner": "ryan"
     },
     {
-      "bodyBytes": 48213,
-      "bodySha256": "1a8b673c93cb5fbf01e8498f90eb500c423f4e2a2d32244fa7abe65dbef93664",
+      "bodyBytes": 48456,
+      "bodySha256": "1753cad66633e9d93914cb8db65b12efab68f485c16e42703bbac0b8401cf05b",
       "bytes_justification": "~30KB — this skill is the strategic core of Merlin's paid media brain. It covers seven ad platforms (Meta/TikTok/Google/Amazon/Reddit/LinkedIn/Etsy) plus margin-derived target ROAS, a statistical Promotion Gate, fatigue/frequency rules, CBO vs ABO scale logic, Decision Fact emission contract (kill/scale chain into merlin-daily), and platform-specific playbooks (Google brand-vs-non-brand, TikTok Spark Ads, etc.). Splitting by platform would duplicate the shared triage/Promotion Gate/margin/decision-fact sections and hide cross-platform reasoning (e.g. moving a Meta winner into TikTok Spark). Kept inside the Tier C 50KB budget.",
       "description": "Use when the user wants to push, publish, pause, kill, scale, duplicate, activate, lookalike, retarget, or set up paid ads on Meta, TikTok, Google Ads, Amazon, Reddit, LinkedIn, Pinterest, Etsy, or Unity Ads (app-install campaigns). Also covers ad performance decisions (margin-derived target ROAS, Promotion Gate with Mann-Whitney U, kill thresholds, CBO vs ABO scale rules, frequency-based fatigue detection), budget caps, the daily Meta autonomous loop (merlin-daily → merlin-optimize → merlin-digest), ad intelligence rules (70/15/10 split, hook archetypes, format diversity, learning phase gate, attribution windows), and platform-specific playbooks (Meta ASC/CBO, TikTok Spark Ads, Google Ads brand/non-brand split + PMax hygiene).",
       "dir": "merlin-ads",

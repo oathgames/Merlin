@@ -345,21 +345,29 @@ const CARDED_DESTRUCTIVE_ACTIONS = Object.freeze(new Set([
   // engine refuses without approved:true (requireApproval). 'list-create'
   // is the single idempotent list create, carded as a live account write.
   'subscribe-bulk', 'list-create',
-  // Unity Ads non-money writes (2026-12-17, unity-ads). Each is refused by
-  // the engine without approved:true, so leaving one out of every set would
-  // not be "one less prompt": it would auto-approve at main.js's catch-all
-  // and then fail. update-campaign changes schedule and tracking links,
-  // targeting changes who a live campaign reaches, the pack writes change
-  // what a live campaign shows, upload-creative / create-pack add assets to
-  // the organization, and pause stops delivery (carded so every Unity write
-  // has a human look; the engine's pause verifies by read-back).
-  'unity-campaign-edit', 'unity-targeting', 'unity-pack-assign', 'unity-creative-write', 'unity-pause',
+  // Unity Ads non-money writes (2026-12-17, unity-ads), each classified like
+  // its closest Meta / Snapchat equivalent on main:
+  //   'unity-campaign-edit'  schedule or tracking-link change (a schedule can
+  //     start or extend spend; links are meta_edit_ad_link, which cards). A
+  //     name-only edit routes to READ_ONLY 'audit' instead, like
+  //     meta_rename_ads (resolveMerlinAction below).
+  //   'unity-targeting'      who a live campaign reaches; widening it can
+  //     raise spend (meta_set_optimization_goal / frequency cap card).
+  //   'unity-pack-assign'    what a live campaign shows (meta_swap_ad_creative
+  //     cards).
+  //   'unity-creative-write' upload-creative / create-pack add assets, no
+  //     spend (snapchat upload-media / create-creative card as 'setup').
+  // Pause is NOT here: it routes to 'audit', the emergency brake, exactly as
+  // meta_pause_asset and meta_batch_pause do.
+  'unity-campaign-edit', 'unity-targeting', 'unity-pack-assign', 'unity-creative-write',
 ]));
 
 // Every unity_ads MCP action and the host action it resolves to. Reads land
-// on READ_ONLY 'list'; the 11 writes land on carded tokens above. An action
-// missing from this map (a future enum value) resolves to the carded
-// 'unity-campaign-edit', never to the catch-all auto-approve.
+// on READ_ONLY 'list'; pause lands on READ_ONLY 'audit' (the emergency brake,
+// same slot as meta_pause_asset / meta_batch_pause); the other 10 writes land
+// on carded tokens above. An action missing from this map (a future enum
+// value) resolves to the carded 'unity-campaign-edit', never to the catch-all
+// auto-approve.
 const UNITY_ADS_ACTION_ROUTE = Object.freeze({
   connect: 'list', verify: 'list', apps: 'list', campaigns: 'list', campaign: 'list',
   creatives: 'list', packs: 'list', insights: 'list',
@@ -367,8 +375,20 @@ const UNITY_ADS_ACTION_ROUTE = Object.freeze({
   'update-campaign': 'unity-campaign-edit', targeting: 'unity-targeting',
   'assign-packs': 'unity-pack-assign', 'unassign-packs': 'unity-pack-assign',
   'upload-creative': 'unity-creative-write', 'create-pack': 'unity-creative-write',
-  pause: 'unity-pause',
+  pause: 'audit',
 });
+
+// update-campaign with ONLY a new name moves no money and changes no delivery
+// setting, like meta_rename_ads (READ_ONLY 'audit'). Any schedule, end-date or
+// tracking-link field, or a force flag, keeps the carded 'unity-campaign-edit'.
+function unityRenameOnly(input) {
+  const i = input || {};
+  if (typeof i.campaignName !== 'string' || !i.campaignName.trim()) return false;
+  for (const k of ['unityStart', 'unityEnd', 'unityAttribution', 'force']) {
+    if (i[k] !== undefined) return false;
+  }
+  return true;
+}
 
 // ── Intent-tool routing ─────────────────────────────────────────────
 //
@@ -658,10 +678,15 @@ function resolveMerlinAction(toolName, input) {
   // routes to the non-spend carded 'keyword-pause'; anything else, including
   // ENABLED, a missing status or another spelling, stays the SPEND-class
   // 'keyword-status'. Over-carding is the only allowed disagreement.
-  // REGRESSION GUARD (2026-12-17, unity-ads): every unity_ads write resolves
-  // to a carded token and every read to 'list'. Unknown or missing actions
-  // over-card as 'unity-campaign-edit' rather than reaching the catch-all.
+  // REGRESSION GUARD (2026-12-17, unity-ads): unity_ads follows Merlin's
+  // standing approval policy (auto mode, app PR #327): spend writes card with
+  // the dollar amounts, the other writes card like their Meta / Snapchat
+  // equivalents, pause and a name-only update auto-approve like
+  // meta_pause_asset and meta_rename_ads, reads are 'list'. Unknown or missing
+  // actions over-card as 'unity-campaign-edit' rather than reaching the
+  // catch-all.
   if (toolName === 'mcp__merlin__unity_ads') {
+    if (rawAction === 'update-campaign' && unityRenameOnly(input)) return { effectiveAction: 'audit', label: null };
     const routed = Object.prototype.hasOwnProperty.call(UNITY_ADS_ACTION_ROUTE, rawAction)
       ? UNITY_ADS_ACTION_ROUTE[rawAction] : 'unity-campaign-edit';
     return { effectiveAction: routed, label: null };

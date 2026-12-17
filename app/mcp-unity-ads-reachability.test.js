@@ -42,7 +42,7 @@ function makeRecordingZ() {
   const node = (extra = {}) => ({
     ...extra,
     optional: () => node(extra),
-    describe: () => node(extra),
+    describe: (d) => node({ ...extra, __desc: d }),
     default: () => node(extra),
     regex: () => node(extra),
     int: () => node(extra),
@@ -118,6 +118,9 @@ const TOOL_ACTIONS = byName('unity_ads').schema.action.__enum;
 const READS = ['verify', 'apps', 'campaigns', 'campaign', 'creatives', 'packs', 'insights'];
 const SPEND_WRITES = ['create-campaign', 'budget', 'bids', 'activate'];
 const OTHER_WRITES = ['update-campaign', 'targeting', 'pause', 'upload-creative', 'create-pack', 'assign-packs', 'unassign-packs'];
+// Writes that card on the MCP path, classified like their closest Meta /
+// Snapchat equivalent on main. pause auto-approves (emergency brake).
+const CARDED_WRITES = ['update-campaign', 'targeting', 'upload-creative', 'create-pack', 'assign-packs', 'unassign-packs'];
 const resolve = (input) => approvalPolicy.resolveMerlinAction('mcp__merlin__unity_ads', input).effectiveAction;
 
 // ── (1) reachability ─────────────────────────────────────────────────
@@ -190,15 +193,15 @@ test('every action maps to its unity-ads-* engine action; connect never runs the
 
 // ── (3) approval coverage ────────────────────────────────────────────
 
-test('every Unity write cards on the MCP path; money writes card as spend; reads never card', () => {
+test('Unity writes card like their Meta / Snapchat equivalents; money writes card as spend; reads never card', () => {
   for (const a of SPEND_WRITES) {
     const r = resolve({ action: a, approved: true, dailyBudget: 1 });
     assert.ok(approvalPolicy.SPEND_ACTIONS.has(r), `unity ${a} must be a SPEND card (got '${r}')`);
     assert.notEqual(r, 'push', `unity ${a} must never be in-cap auto-approvable`);
     assert.ok(!approvalPolicy.READ_ONLY_ACTIONS.has(r));
   }
-  for (const a of OTHER_WRITES) {
-    const r = resolve({ action: a, approved: true });
+  for (const a of CARDED_WRITES) {
+    const r = resolve({ action: a, approved: true, campaignName: a === 'update-campaign' ? undefined : 'x' });
     assert.ok(approvalPolicy.CARDED_DESTRUCTIVE_ACTIONS.has(r) || approvalPolicy.SPEND_ACTIONS.has(r),
       `unity ${a} resolves to '${r}', which is in no carded set: main.js's catch-all would auto-approve it`);
     assert.ok(!approvalPolicy.READ_ONLY_ACTIONS.has(r));
@@ -210,6 +213,54 @@ test('every Unity write cards on the MCP path; money writes card as spend; reads
     const r = resolve({ action: weird });
     assert.ok(approvalPolicy.CARDED_DESTRUCTIVE_ACTIONS.has(r), `unknown unity action ${JSON.stringify(weird)} must over-card (got '${r}')`);
   }
+});
+
+test('pause is the emergency brake: it auto-approves exactly like meta_pause_asset and meta_batch_pause', () => {
+  const metaPause = approvalPolicy.resolveMerlinAction('mcp__merlin__meta_pause_asset', {}).effectiveAction;
+  const metaBatch = approvalPolicy.resolveMerlinAction('mcp__merlin__meta_batch_pause', {}).effectiveAction;
+  for (const input of [{ action: 'pause', campaignId: 'c1' }, { action: 'pause', campaignIds: ['a', 'b'], approved: true }]) {
+    const r = resolve(input);
+    assert.equal(r, metaPause);
+    assert.equal(r, metaBatch);
+    assert.ok(approvalPolicy.READ_ONLY_ACTIONS.has(r), 'pause must never card');
+  }
+});
+
+test('update-campaign: a rename alone auto-approves like meta_rename_ads; schedule, links or force card', () => {
+  const metaRename = approvalPolicy.resolveMerlinAction('mcp__merlin__meta_rename_ads', {}).effectiveAction;
+  assert.equal(resolve({ action: 'update-campaign', campaignId: 'c1', campaignName: 'New name', approved: true }), metaRename);
+  for (const extra of [{ unityStart: '2026-12-20T00:00:00Z' }, { unityEnd: '' }, { unityEnd: '2027-01-01T00:00:00Z' },
+    { unityAttribution: { clickUrl: 'a', startUrl: 'b' } }, { force: true }, { force: false }]) {
+    const r = resolve({ action: 'update-campaign', campaignId: 'c1', campaignName: 'New name', ...extra });
+    assert.equal(r, 'unity-campaign-edit', `rename plus ${JSON.stringify(extra)} must card`);
+  }
+  for (const name of [undefined, '', '   ', 42]) {
+    assert.equal(resolve({ action: 'update-campaign', campaignId: 'c1', campaignName: name }), 'unity-campaign-edit');
+  }
+});
+
+test('classification matches Meta and Snapchat on the other writes', () => {
+  const tier = (tool, input) => {
+    const a = approvalPolicy.resolveMerlinAction(tool, input).effectiveAction;
+    if (approvalPolicy.READ_ONLY_ACTIONS.has(a)) return 'auto';
+    if (approvalPolicy.SPEND_ACTIONS.has(a) || approvalPolicy.CARDED_DESTRUCTIVE_ACTIONS.has(a)) return 'card';
+    return 'auto';
+  };
+  const unity = (action) => tier('mcp__merlin__unity_ads', { action, campaignId: 'c1' });
+  // Creative upload and unattached creative objects: snapchat upload-media / create-creative.
+  assert.equal(unity('upload-creative'), tier('mcp__merlin__snapchat', { action: 'upload-media' }));
+  assert.equal(unity('create-pack'), tier('mcp__merlin__snapchat', { action: 'create-creative' }));
+  // Changing what a live campaign shows: meta_swap_ad_creative.
+  assert.equal(unity('assign-packs'), tier('mcp__merlin__meta_swap_ad_creative', { confirm: true }));
+  assert.equal(unity('unassign-packs'), tier('mcp__merlin__meta_swap_ad_creative', { confirm: true }));
+  // Delivery settings on a live campaign: meta_set_optimization_goal.
+  assert.equal(unity('targeting'), tier('mcp__merlin__meta_set_optimization_goal', {}));
+  // Budget (either direction), activate and paused-on-create builders.
+  assert.equal(unity('budget'), tier('mcp__merlin__snapchat', { action: 'budget' }));
+  assert.equal(unity('activate'), tier('mcp__merlin__snapchat', { action: 'activate' }));
+  assert.equal(unity('create-campaign'), tier('mcp__merlin__snapchat', { action: 'create-campaign' }));
+  assert.equal(unity('create-campaign'), tier('mcp__merlin__meta_create_campaign', {}));
+  assert.equal(unity('pause'), tier('mcp__merlin__meta_pause_asset', {}));
 });
 
 test('the route table covers every enum value, and every routed token sits in exactly one tier', () => {
@@ -266,15 +317,24 @@ test('card text strips control and bidi characters from model strings', () => {
   assert.ok(!/[‮\u0007]/.test(c.label));
 });
 
-test('Bash path cards every approval-gated unity-ads-* engine action, never via push-only or exemption', () => {
+test('Bash path: every approval-gated unity-ads-* engine action is carded or exempt like its Snapchat equivalent', () => {
   const manifest = JSON.parse(read('engine-approval-actions.json')).actions.filter((a) => a.startsWith('unity-ads-'));
   assert.equal(manifest.length, 11, `expected the 11 gated Unity writes in the manifest, got ${manifest.join(', ')}`);
+  // Same exemptions as snapchat-kill, snapchat-upload-media, snapchat-create-creative.
+  const EXEMPT = { 'unity-ads-pause': 'snapchat-kill', 'unity-ads-upload-creative': 'snapchat-upload-media', 'unity-ads-create-pack': 'snapchat-create-creative' };
   for (const a of manifest) {
     const carded = bashRoute.BASH_SPEND.has(a) || bashRoute.BASH_CARDED_DESTRUCTIVE.has(a);
-    assert.ok(carded, `${a} must card on the Bash path`);
     assert.ok(!bashRoute.BASH_PUSH_ONLY.has(a), `${a} must never be in-cap auto-approvable`);
-    assert.ok(!(a in bashRoute.ENGINE_GATED_EXEMPT), `${a} must not be exempt`);
+    if (EXEMPT[a]) {
+      assert.ok(!carded, `${a} must not card on the Bash path`);
+      assert.ok(a in bashRoute.ENGINE_GATED_EXEMPT, `${a} must be exempt with a reason`);
+      assert.ok(EXEMPT[a] in bashRoute.ENGINE_GATED_EXEMPT, `${EXEMPT[a]} is the parity anchor and must still be exempt`);
+    } else {
+      assert.ok(carded, `${a} must card on the Bash path`);
+      assert.ok(!(a in bashRoute.ENGINE_GATED_EXEMPT), `${a} must not be exempt`);
+    }
   }
+  assert.equal(bashRoute.ENGINE_GATED_EXEMPT['unity-ads-pause'], bashRoute.ENGINE_GATED_EXEMPT['snapchat-kill'], 'pause follows the kill policy');
   for (const a of ['unity-ads-create-campaign', 'unity-ads-budget', 'unity-ads-bids', 'unity-ads-activate']) {
     assert.ok(bashRoute.BASH_SPEND.has(a), `${a} must be a Bash spend card`);
   }
@@ -291,6 +351,20 @@ test('Bash spend card reads amounts from the engine JSON, and says so when it ca
   const mismatch = bashRoute.unityBashCard('unity-ads-bids', '{"action":"unity-ads-verify"}');
   assert.match(mismatch.cost, /could not read the amounts/);
   assert.equal(bashRoute.unityBashCard('unity-ads-insights', '{}').cost, 'Free');
+});
+
+test('the model is told the engine spend rules and what force overrides on Unity', () => {
+  const t = byName('unity_ads');
+  const desc = t.description;
+  assert.match(desc, /never both/, 'mixed dailyBudget + unityCountryGroups refusal');
+  assert.match(desc, /no daily cap/, 'uncapped live campaign refusal');
+  assert.match(desc, /cannot be read/, 'live list unreadable refusal');
+  assert.match(desc, /emergency brake/, 'pause runs with no card');
+  const force = t.schema.force.__desc || '';
+  for (const re of [/force:true/, /no daily cap/, /\$25 per install/, /already exists/, /last creative pack/, /does not skip the approval card/]) {
+    assert.match(force, re);
+  }
+  for (const s of [desc, force]) assert.ok(!/\u2014/.test(s), 'no em dashes');
 });
 
 // ── (4) brand scope and vault mirrors ────────────────────────────────
