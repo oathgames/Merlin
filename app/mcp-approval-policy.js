@@ -143,6 +143,11 @@ const SPEND_ACTIONS = Object.freeze(new Set([
   // spend, so it is SPEND-class. Not 'push', so it is never eligible for the
   // in-cap auto-approve: the card shows every time.
   'roi-target',
+  // Unity Ads (2026-12-17, unity-ads). resolveMerlinAction maps the unity_ads
+  // tool's four money writes to these platform-specific tokens so the card
+  // prints Unity's exact dollar amounts (unityAdsCard below). None is 'push',
+  // so none is eligible for the in-cap auto-approve: the card shows every time.
+  'unity-create-campaign', 'unity-budget', 'unity-bids', 'unity-activate',
 ]));
 
 // CARDED_DESTRUCTIVE_ACTIONS gate the generic confirmation card for
@@ -340,7 +345,30 @@ const CARDED_DESTRUCTIVE_ACTIONS = Object.freeze(new Set([
   // engine refuses without approved:true (requireApproval). 'list-create'
   // is the single idempotent list create, carded as a live account write.
   'subscribe-bulk', 'list-create',
+  // Unity Ads non-money writes (2026-12-17, unity-ads). Each is refused by
+  // the engine without approved:true, so leaving one out of every set would
+  // not be "one less prompt": it would auto-approve at main.js's catch-all
+  // and then fail. update-campaign changes schedule and tracking links,
+  // targeting changes who a live campaign reaches, the pack writes change
+  // what a live campaign shows, upload-creative / create-pack add assets to
+  // the organization, and pause stops delivery (carded so every Unity write
+  // has a human look; the engine's pause verifies by read-back).
+  'unity-campaign-edit', 'unity-targeting', 'unity-pack-assign', 'unity-creative-write', 'unity-pause',
 ]));
+
+// Every unity_ads MCP action and the host action it resolves to. Reads land
+// on READ_ONLY 'list'; the 11 writes land on carded tokens above. An action
+// missing from this map (a future enum value) resolves to the carded
+// 'unity-campaign-edit', never to the catch-all auto-approve.
+const UNITY_ADS_ACTION_ROUTE = Object.freeze({
+  connect: 'list', verify: 'list', apps: 'list', campaigns: 'list', campaign: 'list',
+  creatives: 'list', packs: 'list', insights: 'list',
+  'create-campaign': 'unity-create-campaign', budget: 'unity-budget', bids: 'unity-bids', activate: 'unity-activate',
+  'update-campaign': 'unity-campaign-edit', targeting: 'unity-targeting',
+  'assign-packs': 'unity-pack-assign', 'unassign-packs': 'unity-pack-assign',
+  'upload-creative': 'unity-creative-write', 'create-pack': 'unity-creative-write',
+  pause: 'unity-pause',
+});
 
 // ── Intent-tool routing ─────────────────────────────────────────────
 //
@@ -630,6 +658,14 @@ function resolveMerlinAction(toolName, input) {
   // routes to the non-spend carded 'keyword-pause'; anything else, including
   // ENABLED, a missing status or another spelling, stays the SPEND-class
   // 'keyword-status'. Over-carding is the only allowed disagreement.
+  // REGRESSION GUARD (2026-12-17, unity-ads): every unity_ads write resolves
+  // to a carded token and every read to 'list'. Unknown or missing actions
+  // over-card as 'unity-campaign-edit' rather than reaching the catch-all.
+  if (toolName === 'mcp__merlin__unity_ads') {
+    const routed = Object.prototype.hasOwnProperty.call(UNITY_ADS_ACTION_ROUTE, rawAction)
+      ? UNITY_ADS_ACTION_ROUTE[rawAction] : 'unity-campaign-edit';
+    return { effectiveAction: routed, label: null };
+  }
   if (toolName === 'mcp__merlin__google_ads' && rawAction === 'keyword-status') {
     return { effectiveAction: (input && input.status === 'PAUSED') ? 'keyword-pause' : 'keyword-status', label: null };
   }
@@ -787,6 +823,132 @@ function budgetChangeCard(toolName, input) {
   };
 }
 
+// ── Unity Ads approval card text (2026-12-17, unity-ads) ─────────────
+//
+// unityAdsCard(action, input) -> { label, cost } for every unity_ads write,
+// keyed by the MCP action ('create-campaign', 'bids', ...) or the engine
+// action ('unity-ads-bids'). Shared by the MCP spend and destructive cards
+// (main.js) and the Bash cards (bash-approval-route.js) so the two paths
+// print the same amounts. Money is shown exactly as the engine receives it:
+// dollars, rounded for display to at most 4 decimals, never cents. Model
+// strings (names, ids, countries) are sanitized like the budget card.
+const UNITY_OPTIMIZATION_TEXT = Object.freeze({
+  cpi: 'pays per install', roas: 'targets a return on ad spend', appEventConversion: 'optimizes for an in-app event',
+});
+
+function unityDollars(v) {
+  if (v === undefined || v === null || v === '') return null;
+  const n = Number(typeof v === 'string' ? v.trim() : v);
+  if (!Number.isFinite(n) || n < 0) return 'an amount Merlin could not read';
+  const opts = Number.isInteger(n) ? {} : { minimumFractionDigits: 2, maximumFractionDigits: 4 };
+  return '$' + n.toLocaleString('en-US', opts);
+}
+
+function unityIdText(input) {
+  const i = input || {};
+  const one = budgetCardText(i.campaignId, 64);
+  if (one) return `campaign (${one})`;
+  const many = Array.isArray(i.campaignIds) ? i.campaignIds.map((c) => budgetCardText(c, 64)).filter(Boolean) : [];
+  if (many.length === 1) return `campaign (${many[0]})`;
+  if (many.length > 1) return `${many.length} campaigns (${many.slice(0, 3).join(', ')}${many.length > 3 ? ', …' : ''})`;
+  return 'no campaign id given';
+}
+
+function unityBidsText(bids, perWhat) {
+  if (!Array.isArray(bids) || bids.length === 0) return 'no bids given';
+  const rows = bids.slice(0, 6).map((b) => {
+    const r = b || {};
+    const country = budgetCardText(r.country, 8) || '??';
+    const src = budgetCardText(r.sourceAppId, 32);
+    let text;
+    if (r.roasTargetPercent !== undefined && r.roasTargetPercent !== null && r.roasTargetPercent !== '') {
+      const pct = Number(r.roasTargetPercent);
+      text = `${country} ROAS target ${Number.isFinite(pct) ? pct + '%' : 'not readable'}`;
+      const max = unityDollars(r.maxBid);
+      if (max) text += ` (max bid ${max})`;
+    } else {
+      text = `${country} ${unityDollars(r.bid) || 'no amount'} ${perWhat}`;
+    }
+    return src ? `${text} from source app ${src}` : text;
+  });
+  if (bids.length > 6) rows.push(`and ${bids.length - 6} more`);
+  return rows.join('; ');
+}
+
+function unityCapsText(i) {
+  const parts = [];
+  const daily = unityDollars(i.dailyBudget);
+  if (daily) parts.push(`Daily budget ${daily}/day`);
+  if (Array.isArray(i.unityCountryGroups) && i.unityCountryGroups.length) {
+    const groups = i.unityCountryGroups.slice(0, 4).map((g) => {
+      const name = budgetCardText(g && g.name, 32) || 'group';
+      return `${name} ${unityDollars(g && g.dailyLimit) || 'no amount'}/day`;
+    });
+    if (i.unityCountryGroups.length > 4) groups.push(`and ${i.unityCountryGroups.length - 4} more`);
+    parts.push(`Country caps: ${groups.join(', ')}`);
+  }
+  const total = unityDollars(i.unityTotalBudget);
+  if (total) parts.push(`Total budget ${total}`);
+  return parts;
+}
+
+function unityAdsCard(action, input) {
+  const a = String(action || '').replace(/^unity-ads-/, '');
+  const i = input || {};
+  const target = unityIdText(i);
+  const perWhat = i.unityOptimizationType === 'appEventConversion' ? 'per event' : 'per install';
+  switch (a) {
+    case 'create-campaign': {
+      const name = budgetCardText(i.campaignName, 80) || 'no name given';
+      const how = UNITY_OPTIMIZATION_TEXT[i.unityOptimizationType] || 'optimization not given';
+      const caps = unityCapsText(i);
+      const parts = [`Campaign ${how}`, ...(caps.length ? caps : ['No daily budget given (the engine will refuse it)'])];
+      parts.push(`Bids: ${unityBidsText(i.unityBids, perWhat)}`);
+      return { label: `Create a Unity Ads campaign, paused: "${name}"`, cost: parts.join(' · ') + ' · Nothing spends until you turn it on' };
+    }
+    case 'budget': {
+      const caps = unityCapsText(i);
+      return { label: `Change Unity Ads budget: ${target}`, cost: caps.length ? `New values: ${caps.join(' · ')}` : 'No new amount given' };
+    }
+    case 'bids': {
+      const mode = i.unityBidMode === 'replace' ? 'Replaces every bid on the campaign with this list' : 'Only the listed countries change';
+      return { label: `Change Unity Ads bids: ${target}`, cost: `New bids: ${unityBidsText(i.unityBids, 'per install or event')} · ${mode}` };
+    }
+    case 'activate':
+      return { label: `Turn on Unity Ads ${target}`, cost: 'Starts ad spend at the campaign\'s current budget and bids' };
+    case 'pause':
+      return { label: `Pause Unity Ads ${target}`, cost: 'Stops spend. Nothing is deleted, and you can turn it back on' };
+    case 'update-campaign': {
+      const what = [];
+      if (i.campaignName) what.push('name');
+      if (i.unityStart) what.push('start time');
+      if (i.unityEnd !== undefined) what.push(i.unityEnd === '' ? 'end time (removed)' : 'end time');
+      if (i.unityAttribution) what.push('tracking links');
+      return { label: `Change Unity Ads ${target}: ${what.length ? what.join(', ') : 'settings'}`, cost: 'No budget or bid change' };
+    }
+    case 'targeting':
+      return { label: `Change who Unity Ads ${target} reaches`, cost: 'No budget change. Lists you send replace the current lists on a live campaign' };
+    case 'assign-packs':
+    case 'unassign-packs': {
+      const n = Array.isArray(i.unityPackIds) ? i.unityPackIds.length : 0;
+      const verb = a === 'assign-packs' ? 'Add' : 'Remove';
+      const dir = a === 'assign-packs' ? 'to' : 'from';
+      return { label: `${verb} ${n || 'these'} creative pack${n === 1 ? '' : 's'} ${dir} Unity Ads ${target}`, cost: 'No budget change. Changes which ads a live campaign shows' };
+    }
+    case 'upload-creative': {
+      const name = budgetCardText(i.unityCreativeName, 80) || 'no name given';
+      const n = Array.isArray(i.unityFiles) ? i.unityFiles.length : 0;
+      return { label: `Upload a Unity Ads creative: "${name}"`, cost: `No spend. Adds ${n} file${n === 1 ? '' : 's'} to your Unity organization; nothing shows until a campaign uses it` };
+    }
+    case 'create-pack': {
+      const name = budgetCardText(i.unityPackName, 80) || 'no name given';
+      return { label: `Create a Unity Ads creative pack: "${name}"`, cost: 'No spend. Nothing shows until a campaign uses it' };
+    }
+    default:
+      return { label: `Change Unity Ads: ${budgetCardText(a, 40) || 'unknown action'}`, cost: 'Review this change in Unity before approving' };
+  }
+}
+
 // The 2026-09-28 IPC_APPROVAL_DEADLINE_MS constant was removed on
 // 2026-10-04 (desktop-approval): external MCP calls no longer wait on an
 // in-app card at all, so there is no wait to bound. See the REGRESSION
@@ -804,4 +966,6 @@ module.exports = {
   classifyLongTailApproval,
   budgetChangeCard,
   budgetCardTarget,
+  unityAdsCard,
+  UNITY_ADS_ACTION_ROUTE,
 };

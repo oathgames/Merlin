@@ -190,6 +190,12 @@
            and is gated host-side by the SPEND approval card + binary-side by
            requireApproval/validateDailyBudget/enforceMonthlyCap — see openai_ads.go. -->
       <button class="magic-tile" data-platform="openai_ads" data-scope="brand" data-tip="Connect OpenAI / ChatGPT Ads" data-tip-pos="bottom"><div class="tile-icon"><svg viewBox="0 0 24 24" width="22" height="22"><rect width="24" height="24" rx="6" fill="#000"/><g stroke="#10A37F" stroke-width="1.7" stroke-linecap="round"><path d="M12 5.2v13.6M6.11 8.6l11.78 6.8M6.11 15.4l11.78-6.8"/></g></svg></div><div class="tile-name">OpenAI Ads</div></button>
+      <!-- Unity Ads: app-install campaigns. Service-account auth (Key ID + Secret Key +
+           Organization core ID) collected by the three-step CUSTOM_CONNECT_HANDLERS modal
+           and saved only after unity-ads-verify succeeds (verify-unity-ads-key in main.js).
+           Every write is approval-gated host-side and by requireApproval in unity_ads*.go.
+           Icon is an original mark (download arrow into a phone), not Unity artwork. -->
+      <button class="magic-tile" data-platform="unity_ads" data-scope="brand" data-tip="Connect Unity Ads (app installs)" data-tip-pos="bottom"><div class="tile-icon"><svg viewBox="0 0 24 24" width="22" height="22"><rect width="24" height="24" rx="6" fill="#222c37"/><rect x="7.5" y="4.5" width="9" height="15" rx="1.8" fill="none" stroke="#fff" stroke-width="1.5"/><path d="M12 8v6M9.6 11.8L12 14.2l2.4-2.4" fill="none" stroke="#fff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></div><div class="tile-name">Unity Ads</div></button>
       <!-- AppLovin: API-key auth (MAX publisher and/or AppDiscovery advertiser report keys).
            Right-click the tile to enter either or both — see showApplovinApiKeyModal. -->
       <button class="magic-tile" data-platform="applovin" data-scope="brand" data-tip="Connect AppLovin Reporting" data-tip-pos="bottom"><div class="tile-icon"><svg viewBox="0 0 24 24" width="22" height="22"><rect width="24" height="24" rx="6" fill="#FF005A"/><path fill="#fff" d="M7 18l4-12h2l4 12h-2.2l-.9-3h-3.8l-.9 3H7zm3.7-5h2.6L12 8.4 10.7 13z"/></svg></div><div class="tile-name">AppLovin</div></button>

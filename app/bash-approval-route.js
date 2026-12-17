@@ -93,6 +93,11 @@ const BASH_SPEND = new Set([
   // 'bulk-push' / 'setup' class).
   'snapchat-create-campaign', 'snapchat-create-ad-squad', 'snapchat-create-ad',
   'snapchat-bulk-push', 'snapchat-build-architecture', 'snapchat-dpa-setup',
+  // Unity Ads money writes (2026-12-17, unity-ads): a PAUSED campaign with a
+  // budget and bids, a budget change, a bid change, and turning a campaign
+  // on. Mirrors the MCP SPEND tokens unity-create-campaign / unity-budget /
+  // unity-bids / unity-activate. Never BASH_PUSH_ONLY: they always card.
+  'unity-ads-create-campaign', 'unity-ads-budget', 'unity-ads-bids', 'unity-ads-activate',
 ]);
 // Push-equivalent actions are the only ones eligible for in-cap auto-
 // approve. Mirrors the MCP path's `action === 'push'` filter (NOT
@@ -175,6 +180,13 @@ const ENGINE_GATED_EXEMPT = Object.freeze({
 // dollars). The card auto-expires in 15 min if ignored.
 const BASH_CARDED_DESTRUCTIVE = new Set([
   'mailchimp-campaign-send', 'mailchimp-campaign-schedule',
+  // Unity Ads non-money writes (2026-12-17, unity-ads), each refused by the
+  // engine without approved:true and carded on the MCP path
+  // (CARDED_DESTRUCTIVE_ACTIONS unity-* tokens). Pause cards too: every Unity
+  // write gets a human look on both paths.
+  'unity-ads-update-campaign', 'unity-ads-targeting', 'unity-ads-pause',
+  'unity-ads-upload-creative', 'unity-ads-create-pack',
+  'unity-ads-assign-packs', 'unity-ads-unassign-packs',
   'mailchimp-automation-pause', 'mailchimp-automation-start',
   // Same bypass shape for the Merchant Center catalog push: the MCP
   // google_merchant tool cards sync-shopify, so the Bash path has to
@@ -2000,6 +2012,11 @@ function engineActionTool(action) {
 //   label: the full budget-card label for a budget action (null otherwise),
 //   target: 'ad set (123)' style id line for any spend action ('' if none).
 function bashSpendCard(action, cmdText) {
+  // Unity Ads: the card prints the exact amounts from the engine JSON.
+  if (String(action || '').startsWith('unity-ads-')) {
+    const card = unityBashCard(action, cmdText);
+    return { label: card ? card.label : null, target: '' };
+  }
   const tool = engineActionTool(action);
   const input = {
     targetAdSetId: bashMerlinAction.lastString(cmdText, 'targetAdSetId'),
@@ -2010,6 +2027,41 @@ function bashSpendCard(action, cmdText) {
   const target = approvalPolicy.budgetCardTarget(tool, input);
   const label = BUDGET_ACTION_TOOL[action] ? approvalPolicy.budgetChangeCard(tool, input).label : null;
   return { label, target };
+}
+
+// ── Unity Ads card text on the Bash path (2026-12-17, unity-ads) ──────
+//
+// unityBashCard(action, text) -> { label, cost } | null. Reads are free.
+// Writes reuse approvalPolicy.unityAdsCard on the engine JSON. JSON.parse
+// keeps the LAST duplicate key, exactly as Go's encoding/json does, and the
+// parsed action must equal the routed one; when the JSON cannot be read the
+// card says so instead of printing amounts it could not verify.
+const UNITY_BASH_READS = new Set(['unity-ads-verify', 'unity-ads-apps', 'unity-ads-campaigns', 'unity-ads-campaign',
+  'unity-ads-creatives', 'unity-ads-packs', 'unity-ads-insights']);
+function unityParseCmd(text) {
+  const s = String(text || '');
+  const tries = [s];
+  const a = s.indexOf('{');
+  const b = s.lastIndexOf('}');
+  if (a >= 0 && b > a) { tries.push(s.slice(a, b + 1)); tries.push(s.slice(a, b + 1).replace(/\\"/g, '"')); }
+  for (const t of tries) {
+    try {
+      const v = JSON.parse(t);
+      if (v && typeof v === 'object' && !Array.isArray(v)) return v;
+    } catch { /* try the next reading */ }
+  }
+  return null;
+}
+function unityBashCard(action, text) {
+  const a = String(action || '');
+  if (!a.startsWith('unity-ads-')) return null;
+  if (UNITY_BASH_READS.has(a)) return { label: 'Read your Unity Ads data', cost: 'Free' };
+  const parsed = unityParseCmd(text);
+  if (!parsed || String(parsed.action || '').toLowerCase() !== a) {
+    const base = approvalPolicy.unityAdsCard(a, {});
+    return { label: base.label.replace(/: no campaign id given$/, ''), cost: 'Merlin could not read the amounts in this command. Review the command before approving.' };
+  }
+  return approvalPolicy.unityAdsCard(a, parsed);
 }
 
 const UNREADABLE_REASON_TEXT = Object.freeze({
@@ -2030,6 +2082,7 @@ function unreadableEngineCard(reason) {
 }
 
 module.exports = {
+  unityBashCard,
   BASH_SPEND,
   BASH_PUSH_ONLY,
   BASH_CARDED_DESTRUCTIVE,

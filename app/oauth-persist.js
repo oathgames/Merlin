@@ -117,6 +117,14 @@ const VAULT_SENSITIVE_KEYS = [
   'triplewhaleApiKey',
   // OpenAI / ChatGPT Ads API key — authorizes real ad spend; never plaintext.
   'openaiAdsApiKey',
+  // Unity Ads service account (authorizes real ad spend) plus the org and
+  // default app it is bound to. The engine vaults all four brand-scoped
+  // (unity_ads.go unityAdsVaultPersist); the tile saves them only after
+  // unity-ads-verify succeeds, never through save-config-field.
+  'unityAdsKeyId',
+  'unityAdsSecretKey',
+  'unityAdsOrgId',
+  'unityAdsApplicationId',
   // Rokt BYOK reporting credentials — the brand's own Rokt App ID/Secret +
   // account id, vaulted brand-scoped (the App Secret signs the token exchange).
   'roktAppId',
