@@ -124,6 +124,8 @@ test('BANNED_HOSTS covers the rate-limited Reddit/LinkedIn/Etsy/Threads API host
     'api.linkedin.com',
     'openapi.etsy.com',
     'graph.threads.net',
+    // Unity Ads management + stats (unity_ads.go); substring covers staging.
+    'services.api.unity.com',
   ];
   for (const h of required) {
     assert.ok(

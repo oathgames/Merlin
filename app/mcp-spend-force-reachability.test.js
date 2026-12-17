@@ -121,6 +121,7 @@ const FORCE_TOOLS = [
   { tool: 'reddit_ads', args: { action: 'create-campaign', brand: 'ripit', dailyBudget: 200 }, engine: 'reddit-create-campaign' },
   { tool: 'linkedin_ads', args: { action: 'setup', brand: 'ripit', dailyBudget: 200 }, engine: 'linkedin-setup' },
   { tool: 'openai_ads', args: { action: 'push', brand: 'ripit', dailyBudget: 200 }, engine: 'openai-ads-push' },
+  { tool: 'unity_ads', args: { action: 'bids', brand: 'ripit', campaignId: '5f0c1a2b3c4d5e6f7a8b9c0d', unityBids: [{ country: 'US', bid: 30 }] }, engine: 'unity-ads-bids' },
   { tool: 'snapchat', args: { action: 'budget', brand: 'ripit', targetAdSetId: '50000000-0000-4000-8000-000000000001', dailyBudget: 200 }, engine: 'snapchat-budget' },
   { tool: 'meta_adjust_budget', args: { brand: 'ripit', adId: '123', dailyBudget: 200 }, engine: 'meta-budget' },
   { tool: 'meta_launch_test_ad', args: null },
