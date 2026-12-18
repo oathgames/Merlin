@@ -451,6 +451,11 @@ contextBridge.exposeInMainWorld('merlin', {
     const h = (_, err) => cb(err); ipcRenderer.on('update-error', h);
     return () => ipcRenderer.removeListener('update-error', h);
   },
+  // A previous in-app install failed (marker written by app/update-runner.js).
+  onUpdateInstallFailed: (cb) => {
+    const h = (_, info) => cb(info); ipcRenderer.on('update-install-failed', h);
+    return () => ipcRenderer.removeListener('update-install-failed', h);
+  },
   // REGRESSION GUARD (2026-05-09, binary-update-rsi):
   // Pending-restart banner — fires when /update wrote a JS module
   // that's already in require.cache. Renderer MUST surface a

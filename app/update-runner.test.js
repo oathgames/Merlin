@@ -1,60 +1,42 @@
-// Source-scan regression test for the Windows auto-update runner in main.js.
-// We do NOT boot the updater here — the goal is to lock the shape of the
-// spawn call + batch scripts in source, the same pattern as
-// ws-server.test.js and stripe_readonly_test.go.
+// Regression test for the Windows in-app update runner (app/update-runner.js)
+// and its wiring in main.js. Platform-independent: scans source and exercises
+// the pure helpers. The REAL execution test (runs the generated PowerShell
+// against a dummy installer and fake app) is update-runner-exec.test.js.
 //
-// Why this matters: after v1.12.0 shipped, a paying user saw a full
-// terminal window pop up during auto-update showing Merlin's startup logs
-// (`[workspace-sync]`, `[WS+HTTP] Server listening on port …`,
-// `[setup-probe]`, `[auth]`, `[update] current=1.12.0 latest=1.12.0`).
-// Root cause was three compounding shell-scripting choices:
+// Incident history this file locks:
 //
-//   1. `spawn('cmd.exe', ['/c', 'start', '/min', '', batPath], …)` — the
-//      outer cmd was hidden via windowsHide, but `start /min` created a
-//      new, visible (minimized) console window for the batch. Minimized
-//      is not hidden. Clicking it surfaced the full log stream.
-//   2. `start "" "${appExe}"` inside that visible console — for GUI
-//      subsystem apps `start` does not allocate a new console, so the
-//      child (Merlin.exe) inherited the batch's console + stdio. Every
-//      console.log from main.js streamed into the user's window.
-//   3. `timeout /t 2 /nobreak >nul` as the retry/swap sleep — `timeout`
-//      needs a console and aborts with "Input redirection is not
-//      supported" when the cmd has CREATE_NO_WINDOW. So hiding the cmd
-//      (the right fix for #1) broke the 2s backoff that guards against
-//      AV scans and slow disk flushes.
+// 2026-04-18 terminal-visibility: a paying user saw a terminal full of Merlin
+// startup logs during an update. Causes: the batch ran under `start /min` (a
+// visible minimized console), Merlin was launched from it and inherited its
+// stdio, and sleeps used `timeout /t`, which fails without a console.
 //
-// Fix (all three must hold, enforced below):
-//   A. No `start /min` / `start /MAX` / any `start` wrapper around batPath
-//      in the spawn call. The batch runs under `cmd.exe /c batPath` with
-//      windowsHide: true + stdio: 'ignore' + detached: true.
-//   B. Every `start "" "<exe>"` line that launches Merlin.exe redirects
-//      to nul (`>nul 2>&1`) so the child process cannot inherit a live
-//      console even if one exists.
-//   C. No `timeout /t` as a sleep primitive. Use `ping -n N 127.0.0.1`
-//      — works in any console / no-console context.
+// 2026-09-11 installer-vs-running-app race: the installer ran while Merlin was
+// still exiting and NSIS /S stalled on locked files. The runner must wait.
 //
-// Run with: node app/update-runner.test.js
+// 2026-12-18 update-runner-rewrite (.claude/audit/update-loop-2026-12-18.md):
+// every Windows in-app update from v1.40.2 to v1.44.0 installed nothing.
+//   1. The splash `start` line redirected to merlin-update.log; the splash held
+//      the handle, cmd skipped every later `>> log` line on the sharing
+//      violation, INCLUDING the installer line, then relaunched the old app.
+//   2. cmd was spawned detached (no console), so each tasklist/find/ping child
+//      opened its own visible console window (~45 flashes per update).
+//   3. Wait and `taskkill /F /IM Merlin.exe` matched by name, which also hits
+//      the Go engine (%LOCALAPPDATA%\Merlin\bin\Merlin.exe) mid-write.
+//   4. The installer result was never checked; the old build was relaunched
+//      silently and the same update was offered again 10 s later.
 
+const test = require('node:test');
+const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
 
+const runner = require('./update-runner');
+
 const APP_DIR = __dirname;
-const MAIN_JS = path.join(APP_DIR, 'main.js');
-
-let passed = 0;
-let failed = 0;
-
-function test(name, fn) {
-  try {
-    fn();
-    console.log('  \u2713', name);
-    passed++;
-  } catch (err) {
-    console.log('  \u2717', name);
-    console.log('   ', err.message);
-    failed++;
-  }
-}
+const MAIN_RAW = fs.readFileSync(path.join(APP_DIR, 'main.js'), 'utf8');
+const RUNNER_SRC = fs.readFileSync(path.join(APP_DIR, 'update-runner.js'), 'utf8');
+const RENDERER_RAW = fs.readFileSync(path.join(APP_DIR, 'renderer.js'), 'utf8');
+const PRELOAD_RAW = fs.readFileSync(path.join(APP_DIR, 'preload.js'), 'utf8');
 
 function stripComments(src) {
   let out = src.replace(/\/\*[\s\S]*?\*\//g, '');
@@ -70,164 +52,260 @@ function stripComments(src) {
   }).join('\n');
   return out;
 }
+const MAIN = stripComments(MAIN_RAW);
 
-if (!fs.existsSync(MAIN_JS)) {
-  console.error('main.js missing at', MAIN_JS);
-  process.exit(1);
+// PowerShell code lines (comments removed) of both generated scripts.
+function psCode(script) {
+  return script.split(/\r?\n/).filter((l) => !/^\s*#/.test(l)).join('\n');
 }
-const RAW = fs.readFileSync(MAIN_JS, 'utf8');
-const SRC = stripComments(RAW);
+const RUNNER_CODE = psCode(runner.RUNNER_PS1);
+const SPLASH_CODE = psCode(runner.SPLASH_PS1);
 
-test('main.js keeps the terminal-visibility REGRESSION GUARD marker', () => {
-  if (!RAW.includes('REGRESSION GUARD (2026-04-18 terminal-visibility)')) {
-    throw new Error(
-      'main.js lost the "REGRESSION GUARD (2026-04-18 terminal-visibility)" ' +
-      'comment block. Do not delete it — it explains why the update runner ' +
-      'must not use `start /min`, must redirect `start "" appExe >nul 2>&1`, ' +
-      'and must use `ping` instead of `timeout`. Restore the block or add a ' +
-      'new dated guard explaining why the rule changed.',
-    );
+const CONSOLE_PROGRAMS = ['cmd', 'cmd.exe', 'tasklist', 'find', 'findstr', 'ping', 'taskkill', 'timeout', 'choice', 'schtasks', 'wmic', 'conhost', 'start-process'];
+
+test('guard markers are kept', () => {
+  assert.ok(MAIN_RAW.includes('REGRESSION GUARD (2026-04-18 terminal-visibility)'), 'main.js lost the 2026-04-18 terminal-visibility guard');
+  assert.ok(RUNNER_SRC.includes('REGRESSION GUARD (2026-12-18, update-runner-rewrite)'), 'update-runner.js lost its guard block');
+  assert.ok(MAIN_RAW.includes('REGRESSION GUARD (2026-12-18, update-runner-rewrite)'), 'main.js safety net lost its guard block');
+});
+
+// ── Defect 1: logging can never skip a step ─────────────────────
+test('defect 1: no shell redirection anywhere in the generated scripts', () => {
+  for (const [name, code] of [['runner', RUNNER_CODE], ['splash', SPLASH_CODE]]) {
+    assert.doesNotMatch(code, /(^|[^-\w])\d?>>?\s*["$\w]/m, `${name} script uses shell redirection`);
+    assert.doesNotMatch(code, /Out-File|Add-Content|Set-Content|Start-Transcript|Tee-Object/i, `${name} script writes files through a cmdlet that can lock or throw`);
   }
 });
 
-test('no cmd.exe spawn wraps the update batch/cmd in `start /min`', () => {
-  // The exact footgun: `spawn('cmd.exe', ['/c', 'start', '/min', …])`.
-  // Matches the unambiguous shape the fix retired.
-  const offenders = [];
-  const re = /spawn\s*\(\s*['"]cmd\.exe['"]\s*,\s*\[([^\]]+)\]/g;
-  let m;
-  while ((m = re.exec(SRC)) !== null) {
-    const args = m[1];
-    // Any `'start'` or `"start"` followed by `/min` / `/max` is a fail.
-    if (/['"]start['"][^\]]*['"]\/(?:min|max)['"]/i.test(args)) {
-      offenders.push(args.trim().replace(/\s+/g, ' '));
+test('defect 1: the log writer opens per line with shared access, retries, falls back, and never throws', () => {
+  const fn = RUNNER_CODE.match(/function Write-Log[\s\S]*?\n}\n/);
+  assert.ok(fn, 'Write-Log not found');
+  const body = fn[0];
+  assert.match(body, /FileShare\]::ReadWrite|\$script:LogShare/, 'log must be opened with FileShare.ReadWrite');
+  assert.match(RUNNER_CODE, /\$script:LogShare = \[System\.IO\.FileShare\]::ReadWrite/);
+  assert.match(body, /\.Dispose\(\)/, 'log handle must be closed after every line');
+  assert.match(body, /for \(\$i = 0; \$i -lt 5; \$i\+\+\)/, 'bounded retry');
+  assert.match(body, /\.alt'/, 'fallback side file when the main log is locked');
+  assert.match(body, /catch \{/, 'write errors are caught');
+  assert.doesNotMatch(body, /\bthrow\b/, 'Write-Log must never throw');
+});
+
+test('defect 1: the splash child never receives a log handle', () => {
+  const fn = RUNNER_CODE.match(/function Start-Splash[\s\S]*?\n}\n/)[0];
+  assert.doesNotMatch(fn, /RedirectStandard/, 'splash must not redirect into the log');
+  assert.match(fn, /CreateNoWindow = \$true/);
+  assert.match(fn, /UseShellExecute = \$false/);
+});
+
+// ── Defect 2: no visible console window ─────────────────────────
+test('defect 2: the runner and splash start no console program', () => {
+  for (const [name, code] of [['runner', RUNNER_CODE], ['splash', SPLASH_CODE]]) {
+    const lower = code.toLowerCase();
+    for (const prog of CONSOLE_PROGRAMS) {
+      const re = new RegExp(`(^|[\\s'"(&|;])${prog.replace('.', '\\.')}(\\.exe)?([\\s'"]|$)`, 'm');
+      assert.doesNotMatch(lower, re, `${name} script invokes console program "${prog}"`);
     }
   }
-  if (offenders.length) {
-    throw new Error(
-      'cmd.exe spawn uses `start /min` / `start /max` — this creates a ' +
-      'visible (minimized) console window. Use `cmd.exe /c <script>` ' +
-      'directly with windowsHide: true. Offenders:\n  - ' +
-      offenders.join('\n  - '),
-    );
+  // The only children it creates: the splash (CreateNoWindow), the installer,
+  // and the app (CreateNoWindow).
+  const starts = RUNNER_CODE.match(/\[System\.Diagnostics\.Process\]::Start\(/g) || [];
+  assert.strictEqual(starts.length, 3, 'unexpected extra process start in the runner');
+  assert.match(RUNNER_CODE, /Start-Sleep/, 'sleeps use Start-Sleep');
+});
+
+test('defect 2: spawn is stage-1 hidden PowerShell, never cmd.exe, never detached', () => {
+  const env = runner.buildRunnerEnv({
+    mode: 'install', installDir: 'C:\\P\\Merlin', appExe: 'C:\\P\\Merlin\\Merlin.exe',
+    logPath: 'C:\\T\\merlin-update.log', installer: 'C:\\T\\Merlin.Setup.1.2.3.exe', targetVersion: '1.2.3',
+  });
+  const a = runner.runnerSpawnArgs('C:\\T\\merlin-update-runner.ps1', env, { SystemRoot: 'C:\\Windows', ELECTRON_RUN_AS_NODE: '1', MERLIN_UPD_STALE: 'x' });
+  assert.strictEqual(a.file, path.join('C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'));
+  assert.deepStrictEqual(a.args.slice(0, 6), ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden']);
+  assert.strictEqual(a.args[6], '-Command');
+  assert.strictEqual(a.options.windowsHide, true, 'windowsHide gives stage 1 a hidden console');
+  assert.strictEqual(a.options.stdio, 'ignore');
+  assert.strictEqual(a.options.detached, false, 'DETACHED_PROCESS means no console: console children become visible windows');
+  assert.strictEqual(a.options.env.ELECTRON_RUN_AS_NODE, undefined, 'relaunched app must not inherit run-as-node');
+  assert.strictEqual(a.options.env.MERLIN_UPD_STALE, undefined);
+  assert.strictEqual(a.options.env.MERLIN_UPD_RUNNER_SCRIPT, 'C:\\T\\merlin-update-runner.ps1');
+  // Stage 1 re-launches the runner with CreateNoWindow (escapes libuv's job).
+  const boot = a.args[7];
+  assert.match(boot, /CreateNoWindow = \$true/);
+  assert.match(boot, /UseShellExecute = \$false/);
+  assert.match(boot, /\$env:MERLIN_UPD_RUNNER_SCRIPT/);
+  assert.doesNotMatch(boot, /C:\\T/, 'no path is interpolated into the bootstrap command');
+});
+
+test('defect 2 + 2026-04-18: main.js spawns no cmd.exe update script, and no `start /min` / `timeout /t` anywhere', () => {
+  assert.doesNotMatch(MAIN, /spawn\s*\(\s*['"]cmd\.exe['"][^)]*(batPath|swapScript)/, 'cmd.exe update-script spawn is back');
+  assert.doesNotMatch(MAIN, /merlin-update\.bat|update-swap\.cmd['"]\s*\)\s*;\s*\n\s*(const|let) exePath/, 'batch runner generator is back');
+  assert.doesNotMatch(MAIN, /timeout\s+\/t\b/i);
+  assert.doesNotMatch(MAIN, /['"]start['"][^\]]*['"]\/(?:min|max)['"]/i);
+  const mainCodeLines = MAIN_RAW.split(/\r?\n/).filter((l) => !/^\s*\/\//.test(l)).join('\n');
+  assert.doesNotMatch(mainCodeLines, /imagename eq Merlin|\/IM Merlin|taskkill/i, 'no name-based Merlin process match or taskkill in main.js');
+});
+
+test('2026-04-18 part B: the relaunched app gets no live console', () => {
+  const fn = RUNNER_CODE.match(/function Start-App[\s\S]*?\n}\n/)[0];
+  assert.match(fn, /CreateNoWindow = \$true/);
+  assert.match(fn, /UseShellExecute = \$false/);
+  assert.doesNotMatch(fn, /RedirectStandard/);
+  assert.match(fn, /MERLIN_UPD_\*/, 'MERLIN_UPD_* is cleared before relaunch');
+  assert.match(fn, /if \(\$script:Launched\) \{ return \}/, 'relaunch happens at most once');
+});
+
+// ── Defect 3: path, never name ──────────────────────────────────
+test('defect 3: processes are matched by executable path inside the install dir, never by name', () => {
+  assert.doesNotMatch(RUNNER_CODE, /\/IM\b|imagename|Get-Process\s+-Name|ProcessName\s*-eq|GetProcessesByName/i);
+  const fn = RUNNER_CODE.match(/function Get-InstallDirProcesses[\s\S]*?\n}\n/)[0];
+  assert.match(fn, /MainModule\.FileName/);
+  assert.match(fn, /StartsWith\(\$script:InstallPrefix, \[System\.StringComparison\]::OrdinalIgnoreCase\)/);
+  assert.match(RUNNER_CODE, /\$script:InstallPrefix = \[System\.IO\.Path\]::GetFullPath\(\$script:InstallDir\)\.TrimEnd\('\\'\) \+ '\\'/,
+    'prefix ends with a separator so C:\\P\\Merlin does not match C:\\P\\MerlinX');
+  const wait = RUNNER_CODE.match(/function Wait-InstallDirExit[\s\S]*?\n}\n/)[0];
+  assert.match(wait, /CloseMainWindow\(\)/, 'graceful close before any kill (installer.nsh 2026-04-23 guard)');
+  assert.ok(wait.indexOf('CloseMainWindow') < wait.indexOf('.Kill()'), 'graceful close comes first');
+  assert.match(wait, /Exit-IfCancelled/);
+});
+
+test('defect 3 / 2026-09-11: installer only starts after the install-dir wait', () => {
+  const fn = RUNNER_CODE.match(/function Invoke-Install[\s\S]*?\n}\n/)[0];
+  const waitIdx = fn.indexOf('Wait-InstallDirExit');
+  const startIdx = fn.indexOf("$psi.Arguments = '/S'");
+  assert.ok(waitIdx > 0 && startIdx > waitIdx, 'installer must start after the wait');
+});
+
+test('appExe must live inside installDir (the relaunch target is the app, never anything else)', () => {
+  assert.throws(() => runner.buildRunnerEnv({
+    mode: 'install', installDir: 'C:\\P\\Merlin', appExe: 'C:\\Users\\x\\AppData\\Local\\Merlin\\bin\\Merlin.exe',
+    logPath: 'C:\\T\\l.log', installer: 'C:\\T\\i.exe',
+  }), /inside installDir/);
+  assert.throws(() => runner.buildRunnerEnv({
+    mode: 'install', installDir: 'C:\\P\\Merlin', appExe: 'C:\\P\\MerlinX\\Merlin.exe', logPath: 'C:\\T\\l.log', installer: 'C:\\T\\i.exe',
+  }), /inside installDir/);
+});
+
+// ── Defect 4: installer awaited, result checked, failure recorded ─
+test('defect 4: installer is awaited, exit code captured, version verified, failure recorded', () => {
+  const fn = RUNNER_CODE.match(/function Invoke-Install[\s\S]*?\n}\n/)[0];
+  assert.match(fn, /\.WaitForExit\(\$script:InstallTimeoutMs\)/);
+  assert.match(fn, /\$code = \$proc\.ExitCode/);
+  assert.match(fn, /installer exit code=/);
+  assert.match(fn, /\$reason = 'installer-exit-' \+ \$code/);
+  assert.match(fn, /installed-version-mismatch/);
+  assert.match(fn, /Write-Result 'failed' \$reason \$code\s*\n\s*Start-App 'previous'/);
+  assert.match(fn, /Write-Result 'ok' '' \$code\s*\n\s*Start-App 'updated'/);
+});
+
+test('defect 4: asar swap failure moves the staged file aside (no relaunch loop)', () => {
+  const fn = RUNNER_CODE.match(/function Invoke-Swap[\s\S]*?\n}\n/)[0];
+  assert.match(fn, /\.failed'/);
+  assert.match(fn, /Write-Result 'failed'/);
+});
+
+test('defect 4: failure marker drives a one-time notice and a 24 h auto-offer backoff', () => {
+  const now = Date.parse('2026-12-18T12:00:00Z');
+  const m = { status: 'failed', targetVersion: '1.44.0', at: '2026-12-18T11:00:00.000Z' };
+  assert.strictEqual(runner.shouldSuppressAutoOffer(m, '1.44.0', now), true);
+  assert.strictEqual(runner.shouldSuppressAutoOffer(m, 'v1.44.0', now), true);
+  assert.strictEqual(runner.shouldSuppressAutoOffer(m, '1.44.1', now), false, 'a newer release is still offered');
+  assert.strictEqual(runner.shouldSuppressAutoOffer(m, '1.44.0', now + runner.AUTO_OFFER_BACKOFF_MS), false, 'backoff expires');
+  assert.strictEqual(runner.shouldSuppressAutoOffer(null, '1.44.0', now), false);
+  // main.js wiring
+  assert.match(MAIN, /surfaceUpdateFailureMarker\(currentVersion\)/);
+  assert.match(MAIN, /updateRunner\.shouldSuppressAutoOffer\(failedInstall, latestVersion\)/);
+  assert.match(MAIN, /webContents\.send\('update-install-failed'/);
+  assert.match(PRELOAD_RAW, /onUpdateInstallFailed:[\s\S]*?'update-install-failed'/);
+  // Renderer: plain English through humanizeUpdateError, manual download link.
+  assert.match(RENDERER_RAW, /merlin\.onUpdateInstallFailed\(/);
+  assert.match(RENDERER_RAW, /humanizeUpdateError\('update-install-failed'\)/);
+  assert.match(RENDERER_RAW, /merlingotme\.com\/download/);
+});
+
+test('readResultMarker only accepts failed markers and tolerates garbage', () => {
+  const os = require('os');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'merlin-marker-'));
+  try {
+    const p = path.join(dir, 'm.json');
+    fs.writeFileSync(p, '\uFEFF{"status":"failed","targetVersion":"1.2.3"}');
+    assert.strictEqual(runner.readResultMarker(p).targetVersion, '1.2.3');
+    fs.writeFileSync(p, '{"status":"ok"}');
+    assert.strictEqual(runner.readResultMarker(p), null);
+    fs.writeFileSync(p, 'not json');
+    assert.strictEqual(runner.readResultMarker(p), null);
+    assert.strictEqual(runner.readResultMarker(path.join(dir, 'missing.json')), null);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test('every `start "" "${*exe*Path}"` line in main.js redirects to nul', () => {
-  // We scan for the specific shape of launching Merlin from a batch/cmd
-  // heredoc: `start "" "${appExe}"` / `start "" "${exePath}"`. Each must be
-  // followed by `>nul 2>&1` (order-insensitive but on the same line).
-  // Template-literal string fragment: we want the substring that ends up
-  // in the generated .bat / .cmd, not runtime-assembled paths.
-  const lines = SRC.split('\n');
-  const offenders = [];
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    // Match `start "" "${something}"` inside a JS string literal (any quote
-    // style). We only care about lines where a template literal is building
-    // a batch command.
-    if (!/start\s+""\s+"\$\{[a-zA-Z_][a-zA-Z0-9_]*\}"/.test(line)) continue;
-    // Must include redirection to nul on the same line — either `>nul`
-    // or `> nul` plus `2>&1`. We accept any whitespace.
-    const hasNul = /(^|\s)(>|1>)\s*nul\b/i.test(line);
-    const hasErrRedir = /2>&1/.test(line);
-    if (!hasNul || !hasErrRedir) {
-      offenders.push(`main.js:${i + 1}: ${line.trim()}`);
+test('installer flow: main.js quits only after the runner proved it started', () => {
+  const fnStart = MAIN.indexOf('async function installUpdateFromLatestRelease');
+  const body = MAIN.slice(fnStart, fnStart + 20000);
+  const launchIdx = body.indexOf('await launchWindowsInstallerRunner(tmpFile');
+  const quitIdx = body.indexOf('app.quit()', launchIdx);
+  assert.ok(launchIdx > 0, 'Windows branch must await launchWindowsInstallerRunner');
+  assert.ok(quitIdx > launchIdx, 'quit comes after the awaited launch');
+  // SHA-256 verification still precedes the hand-off.
+  const shaIdx = body.indexOf('actualInstallerHash !== expectedInstallerHash');
+  assert.ok(shaIdx > 0 && shaIdx < launchIdx, 'installer checksum check must precede the runner launch');
+  assert.match(body, /fetchAndVerifyChecksums\(data\.assets\)/);
+});
+
+test('swap flow: restart-app and the safety net both use the runner; leftover cmd scripts are deleted, never run', () => {
+  assert.match(MAIN_RAW, /ipcMain\.handle\('restart-app'[\s\S]{0,600}launchWindowsAsarSwap\(stagedAsar\)/);
+  // Raw source: the comment stripper's /* */ pass eats this region (a glob
+  // like 'app/*' earlier in main.js opens a false block comment).
+  const net = MAIN_RAW.slice(MAIN_RAW.indexOf('for (const leftover'));
+  assert.match(net.slice(0, 1500), /'update-swap\.cmd'/);
+  assert.match(net.slice(0, 1500), /fs\.unlinkSync/);
+  assert.match(net.slice(0, 1500), /await launchWindowsAsarSwap\(stagedAsar\)/);
+});
+
+test('no user-controlled string is interpolated into script code', () => {
+  // The generated scripts are static: String.raw templates with no ${...}.
+  const runnerTpl = RUNNER_SRC.match(/const RUNNER_PS1 = String\.raw`([\s\S]*?)`;/)[1];
+  const splashTpl = RUNNER_SRC.match(/const SPLASH_PS1 = String\.raw`([\s\S]*?)`;/)[1];
+  assert.doesNotMatch(runnerTpl, /\$\{/);
+  assert.doesNotMatch(splashTpl, /\$\{/);
+  assert.match(runner.RUNNER_PS1, /Get-Setting 'MERLIN_UPD_INSTALLER'/);
+  assert.match(runner.SPLASH_PS1, /GetEnvironmentVariable\('MERLIN_UPD_APP_EXE'/);
+  // Pure ASCII, so Windows PowerShell 5.1 can never misdecode them.
+  assert.ok(/^[\x00-\x7F]*$/.test(runner.RUNNER_PS1), 'runner script must be ASCII');
+  assert.ok(/^[\x00-\x7F]*$/.test(runner.SPLASH_PS1), 'splash script must be ASCII');
+  // Paths with spaces, quotes in names, and non-ASCII users go through env.
+  const env = runner.buildRunnerEnv({
+    mode: 'swap', installDir: 'C:\\Users\\Zoë O\'Brien\\AppData\\Local\\Programs\\Merlin',
+    appExe: 'C:\\Users\\Zoë O\'Brien\\AppData\\Local\\Programs\\Merlin\\Merlin.exe',
+    logPath: 'C:\\Users\\Zoë O\'Brien\\AppData\\Local\\Temp\\merlin-update.log',
+    stagedAsar: 'C:\\x\\app.asar.update', asarPath: 'C:\\x\\app.asar',
+  });
+  assert.strictEqual(env.MERLIN_UPD_APP_EXE, 'C:\\Users\\Zoë O\'Brien\\AppData\\Local\\Programs\\Merlin\\Merlin.exe');
+  assert.throws(() => runner.buildRunnerEnv({ mode: 'swap', installDir: 'relative', appExe: 'relative\\x.exe', logPath: 'C:\\l', stagedAsar: 'C:\\a', asarPath: 'C:\\b' }), /absolute/);
+  assert.throws(() => runner.buildRunnerEnv({ mode: 'install', installDir: 'C:\\P', appExe: 'C:\\P\\M.exe', logPath: 'C:\\l\nx', installer: 'C:\\i' }), /invalid character/);
+  assert.throws(() => runner.buildRunnerEnv({ mode: 'install', installDir: 'C:\\P', appExe: 'C:\\P\\M.exe', logPath: 'C:\\l', installer: 'C:\\i', targetVersion: '1.0; rm' }), /malformed/);
+});
+
+test('scripts are written with a UTF-8 BOM and CRLF', () => {
+  const os = require('os');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'merlin-runner-'));
+  try {
+    const { runnerPath, splashPath } = runner.writeRunnerScripts(dir);
+    for (const p of [runnerPath, splashPath]) {
+      const b = fs.readFileSync(p);
+      assert.deepStrictEqual([...b.slice(0, 3)], [0xEF, 0xBB, 0xBF]);
+      const t = b.toString('utf8');
+      assert.ok(!/[^\r]\n/.test(t), 'CRLF only');
     }
-  }
-  if (offenders.length) {
-    throw new Error(
-      'Every `start "" "${exePath}"` / `start "" "${appExe}"` that launches ' +
-      'Merlin from a batch script MUST be followed by `>nul 2>&1` so the ' +
-      'child cannot inherit a live console window. Offenders:\n  - ' +
-      offenders.join('\n  - '),
-    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test('no update script uses `timeout /t` as a sleep primitive', () => {
-  // We only flag `timeout /t` appearing inside a template literal string
-  // that is being written to a .bat / .cmd file. Scanning the whole file
-  // is fine because `timeout` is not used elsewhere in main.js — if that
-  // ever changes, tighten to scan only the update-runner + swap-script
-  // blocks.
-  const re = /timeout\s+\/t\b/gi;
-  const matches = SRC.match(re);
-  if (matches && matches.length) {
-    throw new Error(
-      '`timeout /t` is used in main.js — this fails with "Input redirection ' +
-      'is not supported" when the cmd has CREATE_NO_WINDOW (which our ' +
-      'hidden update spawn requires). Use `ping -n N 127.0.0.1 >nul 2>&1` ' +
-      'instead — works in any console context. Occurrences: ' +
-      matches.length,
-    );
-  }
+test('Mac update flow is untouched: still ditto + open -n', () => {
+  const fnStart = MAIN.indexOf('async function installUpdateFromLatestRelease');
+  const body = MAIN.slice(fnStart, fnStart + 20000);
+  assert.match(body, /process\.platform === 'darwin'/);
+  assert.match(body, /spawnSync\('ditto', \[srcAppPath, targetAppPath\]/);
+  assert.match(body, /spawn\('open', \['-n', targetAppPath\]/);
 });
-
-test('update-runner spawns cmd.exe with windowsHide + detached + stdio ignore', () => {
-  // Every spawn of cmd.exe whose argv includes a path to a staged
-  // update script (`merlin-update.bat` in %TEMP%, or `update-swap.cmd`
-  // in the install dir, or a `batPath` / `swapScript` variable) must
-  // carry all three hardening options. Catches future edits that drop
-  // one of them.
-  const re = /spawn\s*\(\s*['"]cmd\.exe['"][\s\S]*?\{[\s\S]*?\}\s*\)/g;
-  const spawns = SRC.match(re) || [];
-  const offenders = [];
-  for (const s of spawns) {
-    // Only enforce on spawns that reference one of our update scripts.
-    if (!/batPath|swapScript/.test(s)) continue;
-    const hasWindowsHide = /windowsHide\s*:\s*true/.test(s);
-    const hasDetached = /detached\s*:\s*true/.test(s);
-    const hasStdioIgnore = /stdio\s*:\s*['"]ignore['"]/.test(s);
-    const missing = [];
-    if (!hasWindowsHide) missing.push('windowsHide: true');
-    if (!hasDetached) missing.push('detached: true');
-    if (!hasStdioIgnore) missing.push("stdio: 'ignore'");
-    if (missing.length) {
-      offenders.push(
-        `spawn is missing [${missing.join(', ')}] — ${s.replace(/\s+/g, ' ').slice(0, 160)}…`,
-      );
-    }
-  }
-  if (offenders.length) {
-    throw new Error(
-      'Update-runner cmd.exe spawn lost a hardening flag. All three of ' +
-      '`windowsHide: true`, `detached: true`, `stdio: \'ignore\'` are ' +
-      'required so the batch cmd has no visible console and Merlin inherits ' +
-      'no stdio. Offenders:\n  - ' + offenders.join('\n  - '),
-    );
-  }
-});
-
-test('update batch waits for Merlin.exe to exit before running the installer', () => {
-  // 2026-09-11 incident: the batch is spawned BEFORE app.quit() completes,
-  // so the NSIS installer ran while every Merlin.exe still held the install
-  // dir open. /S stalls on locked files with no exit code and no relaunch —
-  // the update silently died 4 times in one day on a live machine.
-  // The generated script MUST gate the installer on process exit.
-  const batBlock = SRC.match(/const script = \[([\s\S]*?)\]\.join\(/);
-  if (!batBlock) throw new Error('could not locate the update batch script array in main.js');
-  const body = batBlock[1];
-  const hasWaitLoop = /:wait_exit/.test(body) && /tasklist \/fi "imagename eq Merlin\.exe"/.test(body);
-  if (!hasWaitLoop) {
-    throw new Error(
-      'update batch has no wait-for-exit loop. The installer MUST NOT run ' +
-      'while Merlin.exe processes are alive — poll tasklist until the count ' +
-      'is 0, then force-kill stragglers, then install.',
-    );
-  }
-  // The installer invocation must come AFTER the wait loop in the script.
-  const waitIdx = body.indexOf(':wait_exit');
-  const installIdx = body.search(/"\$\{filePath\}" \/S/);
-  if (installIdx < 0 || installIdx < waitIdx) {
-    throw new Error('installer line precedes (or is missing relative to) the :wait_exit loop');
-  }
-  // And a bounded escape hatch so a hung process can't stall the update forever.
-  if (!/taskkill \/F \/IM Merlin\.exe/.test(body)) {
-    throw new Error('wait loop has no force-kill escape hatch (taskkill /F /IM Merlin.exe)');
-  }
-});
-
-console.log('');
-console.log(`${passed} passed, ${failed} failed`);
-process.exit(failed ? 1 : 0);

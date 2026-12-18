@@ -2502,6 +2502,16 @@ function _dispatchErrorChipAction(action) {
 function humanizeUpdateError(raw) {
   const s = String(raw || '').trim();
   if (!s) return 'Update couldn\'t install. Try again in a moment.';
+  // The hidden Windows update runner (app/update-runner.js) reported that the
+  // installer failed, or it never started. The old version is still installed
+  // and working; point the user at the manual installer rather than a retry
+  // that would fail the same way.
+  if (/^update-install-failed\b/.test(s)) {
+    return 'Merlin couldn\'t finish installing the update, so you\'re still on your current version and everything works as before. To update, download the latest installer from merlingotme.com/download.';
+  }
+  if (/update-runner-not-started/.test(s)) {
+    return 'Merlin couldn\'t start the updater on this computer. Nothing was changed. Try again, or download the latest installer from merlingotme.com/download.';
+  }
   if (/EPERM|EBUSY|EACCES/i.test(s)) return 'Merlin needs to close before updating. Save your work and try again.';
   if (/ENOSPC/i.test(s)) return 'Not enough disk space for the update. Free up some space and try again.';
   // REGRESSION GUARD (2026-05-01, silent-update-drift fix companion):
@@ -3533,6 +3543,26 @@ merlin.onUpdateReady(({ latest, needsReinstall }) => {
       merlin.restartApp();
     };
   }
+});
+
+// A previous in-app install failed (the runner relaunched the old build and
+// left a marker). Plain-English notice through humanizeUpdateError (Rule 6),
+// with a one-click manual download instead of an auto-retry loop.
+merlin.onUpdateInstallFailed(() => {
+  const toast = document.getElementById('update-toast');
+  if (!toast) return;
+  toast.classList.remove('hidden');
+  document.getElementById('update-text').textContent = humanizeUpdateError('update-install-failed');
+  const btn = document.getElementById('update-btn');
+  btn.textContent = 'Download';
+  btn.disabled = false;
+  btn.onclick = () => {
+    if (typeof merlin.openExternal === 'function') merlin.openExternal('https://merlingotme.com/download');
+    toast.classList.add('hidden');
+  };
+  const dismiss = document.getElementById('update-dismiss');
+  dismiss.classList.remove('hidden');
+  dismiss.onclick = () => toast.classList.add('hidden');
 });
 
 merlin.onUpdateError((err) => {
