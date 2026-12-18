@@ -23,6 +23,25 @@ on:
       - '.github/workflows/app-unit-tests.yml'
 
 jobs:
+  # REGRESSION GUARD (2026-12-18, update-runner-rewrite): every Windows in-app
+  # update from v1.40.2 to v1.44.0 installed nothing, and every source-scan
+  # test passed. This job EXECUTES the generated update runner against a fake
+  # install (dummy installer, dummy app, decoy engine, locked log) on a real
+  # Windows host. The release workflow's Windows job does not run app tests,
+  # so this is the only CI place the runner actually runs. Needs no npm ci:
+  # update-runner.js and both tests use only Node stdlib.
+  windows-update-runner:
+    name: Windows update runner (real execution)
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: update runner, source scan + real execution
+        run: node --test app/update-runner.test.js app/update-runner-exec.test.js
+
   test:
     name: Run app/*.test.js
     runs-on: ubuntu-latest
@@ -158,8 +177,8 @@ jobs:
         run: node --test app/bash-merlin-action.test.js
       - name: sentence splitter
         run: node app/sentence-splitter.test.js
-      - name: update-runner terminal-visibility lockdown
-        run: node app/update-runner.test.js
+      - name: update-runner source + helper lockdown (real execution runs in the windows job)
+        run: node --test app/update-runner.test.js
       - name: tts-worker validation + ONNX backend matcher
         run: node --test app/tts-worker.test.js
       - name: transcription error humanizer

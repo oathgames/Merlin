@@ -8,6 +8,7 @@ const { generateQRDataUri } = require('./qr');
 const threads = require('./threads');
 const { createInitBarrier } = require('./async-barrier');
 const { verifyChecksumsSignature } = require('./update-verifier');
+const updateRunner = require('./update-runner');
 const { cleanWhisperTranscript } = require('./whisper-transcript-clean');
 const spellConfig = require('./spell-config');
 const scheduledTasksDaemon = require('./scheduled-tasks-daemon');
@@ -13042,16 +13043,21 @@ ipcMain.handle('apply-update', async () => {
   await downloadAndApplyUpdate();
   return { ok: true };
 });
-ipcMain.handle('restart-app', () => {
-  // If an asar update was staged, run the swap script instead of plain relaunch.
-  // asar hot-swap is Windows-only (macOS disabled to preserve code signature).
+ipcMain.handle('restart-app', async () => {
+  // If an asar update was staged, hand off to the hidden update runner (swap
+  // mode) instead of a plain relaunch. asar hot-swap is Windows-only (macOS
+  // disabled to preserve code signature). See app/update-runner.js for why
+  // this is no longer a cmd script.
   if (process.platform === 'win32') {
-    const swapScript = path.join(appInstall, 'update-swap.cmd');
-    if (fs.existsSync(swapScript)) {
-      const { spawn } = require('child_process');
-      spawn('cmd.exe', ['/c', swapScript], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
-      app.exit(0);
-      return;
+    const stagedAsar = path.join(appInstall, 'app.asar.update');
+    if (fs.existsSync(stagedAsar)) {
+      try {
+        await launchWindowsAsarSwap(stagedAsar);
+        app.exit(0);
+        return;
+      } catch (e) {
+        console.error('[update] asar swap runner failed to start:', e.message);
+      }
     }
   }
   // Standard relaunch (macOS always, Windows when no swap script)
@@ -13112,10 +13118,74 @@ async function fetchAndVerifyChecksums(assets) {
   return { checksumsText, checksumMap };
 }
 
-// Full auto-install: download the new installer from GitHub releases, spawn
-// it detached, then quit. The installer's customInit kills any leftover
-// Merlin processes, installs over the old build, and customInstall launches
-// the new version. Net effect: a one-click in-app update for shell changes.
+// Windows update runner hand-off (app/update-runner.js). The runner outlives
+// this process, waits for every process inside the install directory to exit
+// (never the engine at %LOCALAPPDATA%\Merlin\bin), and writes the result
+// marker read by surfaceUpdateFailureMarker on the next launch.
+function updateResultMarkerPath() {
+  return path.join(app.getPath('userData'), updateRunner.RESULT_FILE);
+}
+
+function launchWindowsInstallerRunner(installerPath, targetVersion) {
+  const installDir = path.dirname(app.getPath('exe'));
+  return updateRunner.launchWindowsUpdateRunner({
+    mode: 'install',
+    tmpDir: os.tmpdir(),
+    installDir,
+    appExe: app.getPath('exe'),
+    installer: installerPath,
+    targetVersion,
+    resultPath: updateResultMarkerPath(),
+    splashPng: path.join(installDir, 'resources', 'update-splash.png'),
+  });
+}
+
+function launchWindowsAsarSwap(stagedAsar) {
+  return updateRunner.launchWindowsUpdateRunner({
+    mode: 'swap',
+    tmpDir: os.tmpdir(),
+    installDir: path.dirname(app.getPath('exe')),
+    appExe: app.getPath('exe'),
+    stagedAsar,
+    asarPath: path.join(appInstall, 'app.asar'),
+    resultPath: updateResultMarkerPath(),
+  });
+}
+
+// Reads the runner's failure marker. Returns the marker while it is still
+// relevant (the failed version is newer than what is running), clearing it
+// once a later install succeeded. The renderer is told once per session.
+let _updateFailureSurfaced = false;
+function surfaceUpdateFailureMarker(currentVersion) {
+  const markerPath = updateResultMarkerPath();
+  const marker = updateRunner.readResultMarker(markerPath);
+  if (!marker) return null;
+  if (!marker.targetVersion || !isNewerVersion(marker.targetVersion, currentVersion)) {
+    // A swap failure has no version, and an install that later succeeded
+    // (manual reinstall, newer update) makes the marker stale. Surface a
+    // versionless failure once, then drop it.
+    if (!marker.targetVersion && !_updateFailureSurfaced && win && !win.isDestroyed()) {
+      _updateFailureSurfaced = true;
+      win.webContents.send('update-install-failed', { version: '' });
+    }
+    if (marker.targetVersion || _updateFailureSurfaced) updateRunner.clearResultMarker(markerPath);
+    return null;
+  }
+  if (!_updateFailureSurfaced && win && !win.isDestroyed()) {
+    _updateFailureSurfaced = true;
+    console.warn(`[update] previous install of ${marker.targetVersion} failed (${marker.reason}); see ${marker.log || 'merlin-update.log'}`);
+    win.webContents.send('update-install-failed', { version: marker.targetVersion });
+  }
+  return marker;
+}
+
+// Full auto-install: download the new installer from GitHub releases and
+// verify its SHA-256 against the signature-checked checksums.txt. Windows then
+// hands off to the hidden update runner (app/update-runner.js), which waits
+// for the app to exit, runs the installer silently, checks the result, and
+// relaunches the new build (or, on failure, the old build once plus a failure
+// marker). The silent installer does not launch the app itself (customInstall
+// skips launch under /S). Mac uses the in-place ditto flow below.
 async function installUpdateFromLatestRelease() {
   try {
     const raw = await httpsGet('https://api.github.com/repos/oathgames/Merlin/releases/latest');
@@ -13127,161 +13197,27 @@ async function installUpdateFromLatestRelease() {
       const a = data.assets.find(x => /^Merlin\.Setup\..*\.exe$/i.test(x.name));
       if (!a) throw new Error('No Windows installer in release');
       assetName = a.name;
-      runner = (filePath) => {
-        const { spawn } = require('child_process');
-        // REGRESSION GUARD (2026-04-18 terminal-visibility): an earlier fix
-        // today that added retry/logging left a minimized cmd window on
-        // screen and — worse — let Merlin.exe inherit stdio from that
-        // window, so the user saw a full terminal full of `[workspace-sync]`
-        // / `[WS+HTTP] Server listening on port …` / `[setup-probe]` /
-        // `[auth]` / `[update]` log lines right after clicking Install.
-        // Three compounding causes:
-        //   1. `cmd.exe /c start /min "" batPath` — the outer cmd was hidden
-        //      via windowsHide, but `start /min` then created a NEW, visible
-        //      (minimized) console window for the batch. Minimized ≠ hidden.
-        //      The batch's cwd inherits from the spawning Electron process
-        //      (the install dir), so the title read "C:\…\Programs\Merlin>".
-        //   2. `start "" "${appExe}"` inside that visible console — for GUI
-        //      subsystem apps `start` does NOT allocate a new console, so
-        //      the child inherits the parent cmd's console and stdio. Every
-        //      `console.log` from main.js streamed into the minimized
-        //      window, which any click surfaced as a full terminal.
-        //   3. `timeout /t 2 /nobreak` requires a console and exits
-        //      immediately with an input-redirection error when the cmd has
-        //      CREATE_NO_WINDOW — so the retry loop's 2s backoff would have
-        //      become a busy spin on disk, defeating the AV/disk-flush grace
-        //      window this loop exists for. `ping -n 3 127.0.0.1 >nul`
-        //      works in any console or no-console context.
-        // Fix (all three must hold, see update-runner.test.js):
-        //   A. Spawn the batch directly via `cmd.exe /c batPath` — never
-        //      wrap it in `start /min` or any `start` invocation that creates
-        //      a new window. `windowsHide: true` + `stdio: 'ignore'` +
-        //      `detached: true` keeps the batch's cmd fully hidden.
-        //   B. Redirect Merlin's stdio to nul on the launch line
-        //      (`start "" "${appExe}" >nul 2>&1`) so even if a future edit
-        //      reintroduces a visible cmd, the child inherits nul handles.
-        //   C. Use `ping -n N 127.0.0.1 >nul` for every sleep — never
-        //      `timeout`. Silent in no-console context.
-        // Retry/logging semantics from the earlier guard still hold:
-        //   - exit /b at the end so the cmd window always closes.
-        //   - All output redirected to %TEMP%\merlin-update.log.
-        //   - Relaunch retries up to 5× with ~2s backoff on appExe presence.
-        const installDir = path.dirname(app.getPath('exe'));
-        const appExe = path.join(installDir, 'Merlin.exe');
-        const logPath = path.join(os.tmpdir(), 'merlin-update.log');
-        const splashPs1 = path.join(os.tmpdir(), 'merlin-update-splash.ps1');
-        const splashPid = path.join(os.tmpdir(), 'merlin-update-splash.pid');
-        // Branded "Updating Merlin" splash shown while the silent NSIS
-        // installer runs. Without it the app quits and ~60s of dead air
-        // reads as a hang (2026-09-11 user report). The splash is a WPF
-        // window driven by PowerShell — no extra binary to ship. It writes
-        // its own PID to splashPid so the batch can kill it deterministically
-        // when the installer exits. If PowerShell/WPF fails (policy, .NET
-        // missing), the install still proceeds — the splash is cosmetic.
-        // Icon: prefer resources/update-splash.png (shipped by the NEW
-        // installer, so only available from the update AFTER this one);
-        // fall back to the icon embedded in the running Merlin.exe.
-        const splashPng = path.join(installDir, 'resources', 'update-splash.png');
-        fs.writeFileSync(splashPs1, [
-          '$ErrorActionPreference = "Stop"',
-          `[System.IO.File]::WriteAllText('${splashPid}', "$PID")`,
-          'Add-Type -AssemblyName PresentationFramework,PresentationCore,WindowsBase,System.Drawing',
-          `$appExe = '${appExe.replace(/'/g, "''")}'`,
-          `$splashPng = '${splashPng.replace(/'/g, "''")}'`,
-          '$imgSource = $null',
-          'if (Test-Path $splashPng) {',
-          '  $imgSource = New-Object System.Windows.Media.Imaging.BitmapImage (New-Object Uri $splashPng)',
-          '} else {',
-          '  $ico = [System.Drawing.Icon]::ExtractAssociatedIcon($appExe)',
-          '  $bmp = $ico.ToBitmap()',
-          '  $h = $bmp.GetHbitmap()',
-          '  $imgSource = [System.Windows.Interop.Imaging]::CreateBitmapSourceFromHBitmap($h, [IntPtr]::Zero, [System.Windows.Int32Rect]::Empty, [System.Windows.Media.Imaging.BitmapSizeOptions]::FromEmptyOptions())',
-          '}',
-          '[xml]$xaml = @"',
-          '<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"',
-          '  Width="360" Height="200" WindowStyle="None" AllowsTransparency="True"',
-          '  Background="Transparent" Topmost="True" ShowInTaskbar="False"',
-          '  WindowStartupLocation="CenterScreen" ResizeMode="NoResize">',
-          '  <Border CornerRadius="14" Background="#FF0F0B1D" BorderBrush="#FF6D28D9" BorderThickness="1" Padding="24">',
-          '    <StackPanel VerticalAlignment="Center">',
-          '      <Image Name="logo" Width="56" Height="56" HorizontalAlignment="Center"/>',
-          '      <TextBlock Text="Updating Merlin" Foreground="#FFF5F3FF" FontSize="18" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,14,0,4"/>',
-          '      <TextBlock Text="Installing the latest version — this takes about a minute." Foreground="#FFA78BFA" FontSize="12" HorizontalAlignment="Center" TextWrapping="Wrap" TextAlignment="Center"/>',
-          '      <ProgressBar Height="6" Margin="0,18,0,0" IsIndeterminate="True" Foreground="#FFA78BFA" Background="#FF2A2140" BorderThickness="0"/>',
-          '    </StackPanel>',
-          '  </Border>',
-          '</Window>',
-          '"@',
-          '$win = [System.Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))',
-          'if ($imgSource) { $win.FindName("logo").Source = $imgSource; $win.Icon = $imgSource }',
-          '$win.ShowDialog() | Out-Null',
-        ].join('\r\n'));
-        const script = [
-          '@echo off',
-          // REGRESSION GUARD (2026-09-11 installer-vs-running-app race):
-          // This batch is spawned BEFORE the app quits (the runner returns,
-          // then app.quit() fires ~1.5s later, and quit is async — WSS server,
-          // MCP sidecar and SDK children take seconds to die). The old script
-          // ran the NSIS installer immediately, so it tried to overwrite
-          // Merlin.exe while every process still held it open. NSIS /S
-          // stalls on locked files with no exit code and no relaunch —
-          // observed 4 dead installs in one day on a live machine, each
-          // leaving the app closed and the user stranded on the old build.
-          // Fix: poll tasklist until zero Merlin.exe remain (grace window
-          // for the async quit), then force-kill whatever is left, then
-          // install. Never remove the wait — the race is guaranteed, not
-          // occasional.
-          'set WAIT_TRIES=0',
-          ':wait_exit',
-          `for /f %%a in ('tasklist /fi "imagename eq Merlin.exe" /nh 2^>nul ^| find /c "Merlin.exe"') do set MERLIN_PROCS=%%a`,
-          'if "%MERLIN_PROCS%"=="0" goto procs_gone',
-          'set /a WAIT_TRIES+=1',
-          // ~30s grace for the async quit, then force-kill. Every remaining
-          // process is the OLD build by definition — this batch only exists
-          // during an update.
-          'if %WAIT_TRIES% geq 15 goto force_kill',
-          'ping -n 3 127.0.0.1 >nul 2>&1',
-          'goto wait_exit',
-          ':force_kill',
-          `echo [%DATE% %TIME%] Merlin still running after wait — force-killing >> "${logPath}"`,
-          'taskkill /F /IM Merlin.exe >nul 2>&1',
-          'ping -n 3 127.0.0.1 >nul 2>&1',
-          ':procs_gone',
-          `echo [%DATE% %TIME%] all Merlin processes exited — starting installer "${filePath}" >> "${logPath}"`,
-          // Launch the splash detached; it records its own PID. Failure is
-          // non-fatal — the installer runs regardless.
-          `start "" /min powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File "${splashPs1}" >> "${logPath}" 2>&1`,
-          `"${filePath}" /S >> "${logPath}" 2>&1`,
-          `echo [%DATE% %TIME%] installer exit code=%ERRORLEVEL% >> "${logPath}"`,
-          // Kill the splash now that the install is done.
-          `if exist "${splashPid}" (set /p SPLASH_PID=<"${splashPid}") else (set SPLASH_PID=)`,
-          'if defined SPLASH_PID taskkill /PID %SPLASH_PID% /F >nul 2>&1',
-          `del /q "${splashPid}" "${splashPs1}" >nul 2>&1`,
-          'set RELAUNCH_TRIES=0',
-          ':retry_launch',
-          `if exist "${appExe}" goto launch_now`,
-          'set /a RELAUNCH_TRIES+=1',
-          'if %RELAUNCH_TRIES% geq 5 goto launch_failed',
-          'ping -n 3 127.0.0.1 >nul 2>&1',
-          'goto retry_launch',
-          ':launch_now',
-          `echo [%DATE% %TIME%] launching "${appExe}" (tries=%RELAUNCH_TRIES%) >> "${logPath}"`,
-          `start "" "${appExe}" >nul 2>&1`,
-          'goto cleanup',
-          ':launch_failed',
-          `echo [%DATE% %TIME%] ERROR: appExe not found after 5 retries: "${appExe}" >> "${logPath}"`,
-          ':cleanup',
-          'exit /b 0',
-        ].join('\r\n') + '\r\n';
-        const batPath = path.join(os.tmpdir(), 'merlin-update.bat');
-        fs.writeFileSync(batPath, script);
-        const child = spawn('cmd.exe', ['/c', batPath], {
-          detached: true,
-          stdio: 'ignore',
-          windowsHide: true,
-        });
-        child.unref();
-      };
+      // REGRESSION GUARD (2026-04-18 terminal-visibility), superseded in form
+      // by REGRESSION GUARD (2026-12-18, update-runner-rewrite) in
+      // app/update-runner.js. History: a paying user saw a terminal full of
+      // Merlin's startup logs during an update because (1) the batch ran
+      // under `start /min`, a VISIBLE minimized console, (2) Merlin was
+      // launched from that console and inherited its stdio, and (3) the sleep
+      // used `timeout /t`, which fails without a console. The batch runner
+      // that fixed those (cmd /c, detached, ping sleeps) then broke every
+      // install from v1.40.2 to v1.44.0: the splash held the log open, cmd
+      // skipped the installer line on the sharing violation, and each
+      // tasklist/find/ping child flashed its own console window because the
+      // detached cmd had none. The Windows flow now runs the installer through
+      // ONE hidden PowerShell runner that starts no console programs, holds no
+      // shell redirection, waits only for processes inside the install
+      // directory, checks the installer exit code and installed version, and
+      // records a failure marker instead of silently relaunching the old
+      // build. The three 2026-04-18 rules still hold there: no `start /min`,
+      // the relaunched app inherits no live console (CreateNoWindow + NUL
+      // handles), and no `timeout` sleeps. Locked by update-runner.test.js and
+      // the real-execution update-runner-exec.test.js.
+      runner = null; // Windows runs launchWindowsInstallerRunner after the download is verified.
     } else if (process.platform === 'darwin') {
       // Arch-aware asset pick (§2.8): arm64 Macs must not get x64 DMGs.
       assetName = pickMacInstallerAssetName(data.assets);
@@ -13429,6 +13365,16 @@ async function installUpdateFromLatestRelease() {
       throw new Error(`Installer checksum mismatch: expected ${expectedInstallerHash.slice(0, 12)}..., got ${actualInstallerHash.slice(0, 12)}...`);
     }
     if (process.platform !== 'win32') fs.chmodSync(tmpFile, 0o755);
+
+    if (process.platform === 'win32') {
+      if (win && !win.isDestroyed()) win.webContents.send('update-progress', 'Installing update. Merlin will reopen in about a minute.');
+      // Throws if the hidden runner does not prove it started; the app then
+      // stays open and the toast shows a retryable error instead of quitting
+      // into nothing.
+      await launchWindowsInstallerRunner(tmpFile, String(data.tag_name || '').replace(/^v/, ''));
+      setTimeout(() => { forceQuit = true; app.quit(); }, 250);
+      return { ok: true };
+    }
 
     if (win && !win.isDestroyed()) win.webContents.send('update-progress', 'Installing update — a Merlin window will appear while it finishes (~1 min)…');
     setTimeout(() => {
@@ -14035,12 +13981,25 @@ function releaseHasInstallerForPlatform(assets) {
 async function checkForUpdates() {
   try {
     const currentVersion = getCurrentVersion();
+    // A failed in-app install leaves a marker (app/update-runner.js). Tell
+    // the user once, in plain English, with a manual download link; read it
+    // before the network call so the notice lands even offline.
+    let failedInstall = null;
+    try { failedInstall = surfaceUpdateFailureMarker(currentVersion); } catch (e) { console.warn('[update] failure marker check failed:', e.message); }
     const raw = await httpsGet('https://api.github.com/repos/oathgames/Merlin/releases/latest');
     const data = JSON.parse(raw.toString());
     if (!data || !data.tag_name) return;
     const latestVersion = data.tag_name.replace(/^v/, '');
     console.log(`[update] current=${currentVersion} latest=${latestVersion} newer=${isNewerVersion(latestVersion, currentVersion)}`);
     if (!latestVersion || !isNewerVersion(latestVersion, currentVersion)) return;
+    // Do not auto-offer the exact version that just failed to install (24 h
+    // backoff). Before this, the toast re-offered it 10 s after every launch
+    // and each click repeated the same failure. A newer release, or a manual
+    // "check for updates", is still offered.
+    if (updateRunner.shouldSuppressAutoOffer(failedInstall, latestVersion)) {
+      console.log(`[update] ${latestVersion} failed to install recently; not auto-offering it again yet`);
+      return;
+    }
     // Skip the toast if the release doesn't ship an installer for this OS
     if (!releaseHasInstallerForPlatform(data.assets)) {
       console.log('[update] release has no installer for this platform, skipping toast');
@@ -14529,36 +14488,12 @@ async function downloadAndApplyUpdate() {
           fs.writeFileSync(stagedPath, asarData);
           asarStaged = true;
           console.log(`[update] asar staged (${(asarData.length / 1024 / 1024).toFixed(1)} MB) → ${stagedPath}`);
-          const swapScript = path.join(appInstall, 'update-swap.cmd');
-          const exePath = process.execPath;
-          // See REGRESSION GUARD in installUpdateFromLatestRelease (runner):
-          // `ping` instead of `timeout` so the 2s wait survives a cmd with
-          // CREATE_NO_WINDOW, and `>nul 2>&1` on start "" so Merlin inherits
-          // nul stdio instead of the spawning cmd's console.
-          fs.writeFileSync(swapScript, [
-            '@echo off',
-            // Wait for the old process to fully release the asar before
-            // moving — this script is spawned while the app is still
-            // exiting (see REGRESSION GUARD 2026-09-11 in
-            // installUpdateFromLatestRelease). A bare ping sleep raced
-            // the file lock and the move silently failed.
-            'set WAIT_TRIES=0',
-            ':wait_exit',
-            `for /f %%a in ('tasklist /fi "imagename eq Merlin.exe" /nh 2^>nul ^| find /c "Merlin.exe"') do set MERLIN_PROCS=%%a`,
-            'if "%MERLIN_PROCS%"=="0" goto do_swap',
-            'set /a WAIT_TRIES+=1',
-            'if %WAIT_TRIES% geq 15 goto force_kill',
-            'ping -n 3 127.0.0.1 >nul 2>&1',
-            'goto wait_exit',
-            ':force_kill',
-            'taskkill /F /IM Merlin.exe >nul 2>&1',
-            'ping -n 3 127.0.0.1 >nul 2>&1',
-            ':do_swap',
-            `move /Y "${stagedPath}" "${asarPath}"`,
-            `start "" "${exePath}" >nul 2>&1`,
-            `del "%~f0"`,
-          ].join('\r\n'));
-          console.log('[update] swap script written:', swapScript);
+          // The swap itself runs in the hidden update runner (swap mode) when
+          // the user clicks Restart (restart-app) or on the next launch
+          // (safety net). No cmd script is written any more: the old
+          // update-swap.cmd shared the batch runner's defects (visible console
+          // per tasklist/ping child, name-based wait and `taskkill /IM`, which
+          // also hit the engine). See app/update-runner.js.
         } catch (e) {
           console.error('[update] asar staging failed:', e.message);
           // Clean up any partial stage so the safety net at launch
@@ -15176,24 +15111,32 @@ app.whenReady().then(async () => {
   setTimeout(() => { tryAutoClaimPendingReferral().catch(() => {}); }, 3000);
   // ── Deferred-update safety net (Windows only) ───────────────
   //
-  // Auto-update stages `app.asar.update` and writes `update-swap.cmd`, then
-  // fires an in-toast "Restart" button that runs the swap script via the
+  // Auto-update stages `app.asar.update`, then fires an in-toast "Restart"
+  // button that hands the swap to the hidden update runner via the
   // `restart-app` IPC. If the user dismisses the toast and restarts Merlin
   // some other way (taskbar/desktop shortcut/Ctrl+Q), the swap never runs
   // and the app boots with the OLD asar while version.json reads the NEW
-  // version — producing a half-updated install where new features (mic
-  // button, fixed perf-bar copy, etc.) are missing but the titlebar says
-  // they're there.
+  // version, producing a half-updated install where new features are missing
+  // but the titlebar says they're there.
   //
-  // This safety net detects a staged asar at launch, spawns the swap
-  // script, and exits immediately. The swap script waits 2s (during which
-  // this process releases its file handles), moves the .update file over
-  // app.asar, and relaunches Merlin — completing the update transparently.
+  // This safety net detects a staged asar at launch, starts the update runner
+  // in swap mode, and exits. The runner waits until no process from the
+  // install directory is left (never the engine), swaps the file, and
+  // relaunches Merlin. If the swap fails it moves the staged file aside, so
+  // this net cannot trigger a relaunch loop, and writes the failure marker.
+  //
+  // REGRESSION GUARD (2026-12-18, update-runner-rewrite): this used to run a
+  // generated update-swap.cmd through a detached cmd.exe, with the same
+  // visible-console and name-based-kill defects as the installer batch. Any
+  // update-swap.cmd left by an older build is deleted here and never run.
   //
   // Mac disabled: mutating files inside a signed .app bundle breaks the
   // code signature. Mac updates go through a DMG reinstall path instead.
   if (process.platform === 'win32' && app.isPackaged) {
     try {
+      for (const leftover of ['update-swap.cmd', 'app.asar.update.failed']) {
+        try { fs.unlinkSync(path.join(appInstall, leftover)); } catch {}
+      }
       const stagedAsar = path.join(appInstall, 'app.asar.update');
       let stagedStat = null;
       try { stagedStat = fs.statSync(stagedAsar); } catch {}
@@ -15204,53 +15147,14 @@ app.whenReady().then(async () => {
         stagedStat = null;
       }
       if (stagedStat) {
-        let swapScript = path.join(appInstall, 'update-swap.cmd');
-        const asarPath = path.join(appInstall, 'app.asar');
-        const exePath = process.execPath;
-        // If the original swap script got deleted somehow, regenerate it
-        // inline so the safety net still works on its own.
-        if (!fs.existsSync(swapScript)) {
-          try {
-            // Same shape as the main swap script — see REGRESSION GUARD
-            // in installUpdateFromLatestRelease for the rationale behind
-            // `ping` over `timeout` and `>nul 2>&1` on the start line.
-            fs.writeFileSync(swapScript, [
-              '@echo off',
-              // Same wait-for-exit gate as the primary swap script — this
-              // runs while the app is still exiting, so the move must not
-              // fire until zero Merlin.exe remain.
-              'set WAIT_TRIES=0',
-              ':wait_exit',
-              `for /f %%a in ('tasklist /fi "imagename eq Merlin.exe" /nh 2^>nul ^| find /c "Merlin.exe"') do set MERLIN_PROCS=%%a`,
-              'if "%MERLIN_PROCS%"=="0" goto do_swap',
-              'set /a WAIT_TRIES+=1',
-              'if %WAIT_TRIES% geq 15 goto force_kill',
-              'ping -n 3 127.0.0.1 >nul 2>&1',
-              'goto wait_exit',
-              ':force_kill',
-              'taskkill /F /IM Merlin.exe >nul 2>&1',
-              'ping -n 3 127.0.0.1 >nul 2>&1',
-              ':do_swap',
-              `move /Y "${stagedAsar}" "${asarPath}"`,
-              `start "" "${exePath}" >nul 2>&1`,
-              `del "%~f0"`,
-            ].join('\r\n'));
-          } catch (e) {
-            console.error('[update-safety-net] regenerate swap script failed:', e.message);
-            swapScript = null;
-          }
-        }
-        if (swapScript) {
-          const { spawn } = require('child_process');
-          console.log('[update-safety-net] staged asar detected, running swap script');
-          try {
-            spawn('cmd.exe', ['/c', swapScript], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
-            app.exit(0);
-            return;
-          } catch (e) {
-            console.error('[update-safety-net] swap spawn failed:', e.message);
-            // Fall through to normal startup — better degraded v1.0.6 than crashed boot
-          }
+        console.log('[update-safety-net] staged asar detected, starting swap runner');
+        try {
+          await launchWindowsAsarSwap(stagedAsar);
+          app.exit(0);
+          return;
+        } catch (e) {
+          console.error('[update-safety-net] swap runner failed to start:', e.message);
+          // Fall through to normal startup: a degraded old build beats a crashed boot.
         }
       }
     } catch (err) {
