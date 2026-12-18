@@ -281,7 +281,23 @@ const NON_EXEC_COMMANDS = new Set([
 // outside single quotes. `&` that is part of a redirection (2>&1, &>) is not a
 // separator. $( and backticks also open a new segment so their contents are
 // checked on their own.
+// Pure, and asked for the same text many times per routeBash (every reading
+// is split again by several checks), so a small bounded cache returns the
+// same frozen result instead of re-lexing. See dequotedForms below.
+const SPLIT_CACHE_MAX = 32;
+const splitCache = new Map();
 function splitSegments(command) {
+  const key = String(command || '');
+  const hit = splitCache.get(key);
+  if (hit) return hit;
+  const res = computeSplitSegments(key);
+  Object.freeze(res.segments);
+  Object.freeze(res);
+  if (splitCache.size >= SPLIT_CACHE_MAX) splitCache.delete(splitCache.keys().next().value);
+  splitCache.set(key, res);
+  return res;
+}
+function computeSplitSegments(command) {
   const s = String(command || '');
   const segments = [];
   let cur = '';
@@ -1227,7 +1243,25 @@ function base64Decodings(text) {
   }
   return out;
 }
+// dequotedForms is pure (string in, frozen string[] out), and one routeBash
+// asks for the same text many times: engineSignal and carriesCardedAction on
+// every reading, and the readings often coincide. A 60KB command made ~50
+// calls on 9 distinct strings, ~4.6us/char of repeated work that put the
+// "pathological 50KB inputs" budget within 2x of a slow CI runner. A small
+// bounded cache keyed by the exact string removes the repeats; the result is
+// byte-identical to the uncached call, so no reading and no card changes.
+const DEQUOTED_CACHE_MAX = 32;
+const dequotedCache = new Map();
 function dequotedForms(raw) {
+  const key = String(raw);
+  const hit = dequotedCache.get(key);
+  if (hit) return hit;
+  const forms = Object.freeze(computeDequotedForms(key));
+  if (dequotedCache.size >= DEQUOTED_CACHE_MAX) dequotedCache.delete(dequotedCache.keys().next().value);
+  dequotedCache.set(key, forms);
+  return forms;
+}
+function computeDequotedForms(raw) {
   const { segments } = splitSegments(raw);
   const joined = segments.map((seg) => shellWords(seg).join(' ')).join(' ; ');
   const stripped = raw.replace(/['"\\]/g, '');
