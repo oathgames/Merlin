@@ -1,5 +1,5 @@
 {
-  "version": "1.44.0",
+  "version": "1.44.1",
   "updatable": [
     "CLAUDE.md",
     "README.txt",
@@ -135,10 +135,10 @@
     "_doc": "Runtime feature flags read at Electron startup. Do NOT rely on these for security-critical defaults — a stale version.json on an offline client stays at the shipped values. Security-critical changes must land as code pushes with a version bump.",
     "factBinding": true
   },
-  "notes": "Minor: Merlin now works with Unity Ads for app install campaigns. Connect with a Unity service account (key ID, secret key and organization ID) and Merlin can create Unity campaigns, which always start paused, set budgets and bids, choose targeting, upload creatives, and show Unity results in reports and the cross-platform dashboard. Before raising a Unity budget or turning a campaign on, Merlin checks the total daily spend across all your live Unity campaigns against your daily and monthly caps. Older Unity organizations that have not moved to Unity's current advertiser API get reporting only.",
+  "notes": "Patch: Windows updates now install reliably and without pop-up windows. If an update ever fails, Merlin shows a clear message with a link to download the latest version. Command checks are also faster.",
   "whatsNew": [
-    "New: connect Unity Ads with a Unity service account and run app install campaigns from Merlin.",
-    "New: create Unity campaigns (always paused first), set budgets and bids, upload creatives, and see Unity results in reports and the dashboard.",
-    "Improved: Unity budget changes and launches are checked against your spend caps using the total across all your live Unity campaigns."
+    "Fixed: Windows updates now install reliably, with no pop-up windows.",
+    "Improved: if an update ever fails, you get a clear message and a download link.",
+    "Improved: faster command checks."
   ]
 }
